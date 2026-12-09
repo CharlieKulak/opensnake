@@ -87,9 +87,9 @@ Built-in visual block coding studio & game hub at `/studio/`. Games are declarat
 | --- | --- | --- |
 | `GET /api/studio/templates` | | `{templates, tags, themes}`: built-in starter Scratch snake games |
 | `GET /api/studio/games?q=&sort=popular\|top\|new&tag=&mine=1` | | `{games: [...]}`: published community games (or your own including drafts when `mine=1`) |
-| `GET /api/studio/games/{id}` | | full game project (`config`, `scripts`, `likes`, `liked`, `plays`, `remixed_from_info`, `leaderboard`) |
-| `POST /api/studio/games` | `{title, description, tags, config, scripts, published}` | create a Studio game project |
-| `PUT /api/studio/games/{id}` | `{title, description, tags, config, scripts, published}` | update a Studio game you created |
+| `GET /api/studio/games/{id}` | | full game project (`config`, `assets` (`sprites` PNGs & custom `sounds`), `scripts`, `likes`, `liked`, `plays`, `remixed_from_info`, `leaderboard`) |
+| `POST /api/studio/games` | `{title, description, tags, config, assets?, scripts, published}` | create a Studio game project (supports custom movement modes, painted tiles, NPCs, branching dialogue, functions, PNG sprites, and synth sounds) |
+| `PUT /api/studio/games/{id}` | `{title, description, tags, config, assets?, scripts, published}` | update a Studio game you created |
 | `DELETE /api/studio/games/{id}` | | delete a Studio game you created |
 | `POST /api/studio/games/{id}/like` | | `{id, likes, liked}`: toggle like on a published game |
 | `POST /api/studio/games/{id}/remix` | | clone a published game into your own draft project (tracks `remixed_from`) |
@@ -106,6 +106,21 @@ Built-in visual block coding studio & game hub at `/studio/`. Games are declarat
 | `POST /api/daily/claim` | `{id}` (0 to 2, or `"bonus"`) | the daily info and your new `points` |
 | `GET /api/login-reward` | | `{ready, streak, step, rewards, milestones}`: today's login reward. A 30-day ladder, better each day in a row; `rewards` names each day, `milestones` the big ones (`{day, reward}`, e.g. day 15: 250,000 snake points, day 30: 2 Royal Crates and 500,000) |
 | `POST /api/login-reward/claim` | | `{kind, reward, points, opened}`: `opened` lists every loot box the day gave (`{crate, item, new, copies}`); the first one is also at the top level |
+
+### Banking, Vault Insurance & Stock Market
+
+| Request | Body | Reply |
+| --- | --- | --- |
+| `GET /api/bank` | | Account state: `wallet`, `savings`, `high_yield`, `hy_lock_seconds`, `risk`, `insurance` (`active`, `tier`, `savings_cap`, `hy_coverage_pct`, `seconds_left`, `plans`), `rates`, `credit` (300–850 FICO score, tier, factors), `active_loans`, `past_loans`, `transactions`, `events` |
+| `POST /api/bank/deposit` | `{amount, account}` (`savings` \| `high_yield`) | Updated bank info + `deposited`, `account` |
+| `POST /api/bank/withdraw` | `{amount, account}` | Updated bank info + `withdrawn`, `fee`, `net`, `account` |
+| `POST /api/bank/insurance/buy` | `{tier}` (`silver` \| `gold` \| `platinum`) | Updated bank info + `purchased`, `plan_name`, `price`. 7-day vault policy raising insured Savings cap (250k / 1M / 5M) and covering 35% / 65% / 90% of High-Yield heist/dip losses |
+| `POST /api/bank/loan/apply` | `{amount, term_days}` | Updated bank info + `loan_id`, `principal`, `fee`, `disbursed`, `due_at` |
+| `POST /api/bank/loan/repay` | `{loan_id, amount}` (`"all"` or integer) | Updated bank info + `paid`, `closed`, `credit_delta` |
+| `GET /api/bank/events` | | `{events}`: recent global vault booms, dips, and heists (no auth required) |
+| `GET /api/bank/market` | | Snake Stock Exchange state (public; includes `wallet` & holdings when logged in): `metrics` (live bank points, skin listings/sales/avg price, 24h gameplay income), `stocks` (`SNKB`, `SKIN`, `EARN`, `GOLD` with price, target, history, position, P&L), `portfolio_value`, `portfolio_pnl`, `fee_rate` (1.5%) |
+| `POST /api/bank/stocks/buy` | `{symbol, shares}` | Updated market state + `bought`, `symbol`, `price`, `fee`, `total` |
+| `POST /api/bank/stocks/sell` | `{symbol, shares}` (`"all"` or integer) | Updated market state + `sold`, `symbol`, `price`, `fee`, `net` |
 
 ### Story mode
 

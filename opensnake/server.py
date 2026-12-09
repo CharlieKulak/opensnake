@@ -282,6 +282,18 @@ class Database:
                 affected INTEGER NOT NULL DEFAULT 0,
                 total_impact INTEGER NOT NULL DEFAULT 0,
                 created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS bank_holdings (
+                user_id INTEGER NOT NULL,
+                symbol TEXT NOT NULL,
+                shares INTEGER NOT NULL DEFAULT 0,
+                avg_cost REAL NOT NULL DEFAULT 0.0,
+                PRIMARY KEY (user_id, symbol));
+            CREATE TABLE IF NOT EXISTS bank_stock_history (
+                id INTEGER PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                price INTEGER NOT NULL,
+                created TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS bank_stock_hist_sym ON bank_stock_history(symbol, id);
             CREATE TABLE IF NOT EXISTS studio_games (
                 id INTEGER PRIMARY KEY,
                 author_id INTEGER NOT NULL,
@@ -289,6 +301,7 @@ class Database:
                 description TEXT NOT NULL DEFAULT '',
                 tags TEXT NOT NULL DEFAULT '[]',
                 config TEXT NOT NULL,
+                assets TEXT NOT NULL DEFAULT '{}',
                 scripts TEXT NOT NULL,
                 block_count INTEGER NOT NULL DEFAULT 0,
                 published INTEGER NOT NULL DEFAULT 1,
@@ -334,6 +347,15 @@ class Database:
         # Copies of items: you can own an item more than once (added in 2.6).
         if "qty" not in {r[1] for r in self.db.execute("PRAGMA table_info(inventory)")}:
             self.db.execute("ALTER TABLE inventory ADD COLUMN qty INTEGER NOT NULL DEFAULT 1")
+        # Studio project asset library (PNG sprites + custom synth sounds).
+        if "assets" not in {r[1] for r in self.db.execute("PRAGMA table_info(studio_games)")}:
+            self.db.execute("ALTER TABLE studio_games ADD COLUMN assets TEXT NOT NULL DEFAULT '{}'")
+        # Buyable vault insurance policy columns on bank_accounts.
+        have_bank = {r[1] for r in self.db.execute("PRAGMA table_info(bank_accounts)")}
+        for column, decl in (("insurance_tier", "TEXT NOT NULL DEFAULT ''"),
+                             ("insurance_until", "TEXT NOT NULL DEFAULT ''")):
+            if column not in have_bank:
+                self.db.execute(f"ALTER TABLE bank_accounts ADD COLUMN {column} {decl}")
         self.db.commit()  # one write for all of it
         if new_best_rank:  # pay the rewards for ranks players had already reached
             for row in self.db.execute("SELECT id FROM users WHERE rp > 0").fetchall():
@@ -1708,6 +1730,17 @@ class Database:
             "affected": r["affected"], "total_impact": r["total_impact"], "created": r["created"],
         } for r in rows]
 
+    def _active_insurance(self, acct: sqlite3.Row, now: datetime) -> tuple[bank.InsurancePlan | None, int]:
+        tier = acct["insurance_tier"] if "insurance_tier" in acct.keys() else ""
+        until_s = acct["insurance_until"] if "insurance_until" in acct.keys() else ""
+        plan = bank.insurance_plan(tier)
+        if not plan or not until_s:
+            return None, 0
+        secs = int((_parse_iso(until_s) - now).total_seconds())
+        if secs <= 0:
+            return None, 0
+        return plan, secs
+
     def bank_info(self, user_id: int, now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
         self._settle_bank_interest(user_id, now)
@@ -1725,7 +1758,10 @@ class Database:
         lock_seconds = 0
         if acct["hy_lock_until"]:
             lock_seconds = max(0, int((_parse_iso(acct["hy_lock_until"]) - now).total_seconds()))
-        risk = bank.savings_risk_split(acct["savings"], acct["high_yield"])
+        plan, ins_secs = self._active_insurance(acct, now)
+        eff_cap = max(bank.INSURED_CAP, plan.savings_cap) if plan else bank.INSURED_CAP
+        hy_cov = plan.hy_coverage if plan else 0.0
+        risk = bank.savings_risk_split(acct["savings"], acct["high_yield"], insured_cap=eff_cap, hy_coverage=hy_cov)
         return {
             "wallet": self.points(user_id),
             "savings": acct["savings"],
@@ -1735,18 +1771,39 @@ class Database:
             "total_interest_earned": acct["total_interest_earned"],
             "total_risk_lost": acct["total_risk_lost"],
             "risk": risk,
+            "insurance": {
+                "active": plan is not None,
+                "tier": plan.id if plan else "",
+                "name": plan.name if plan else "Free SnakeDIC Base",
+                "color": plan.color if plan else "#22c55e",
+                "savings_cap": eff_cap,
+                "hy_coverage_pct": round(hy_cov * 100.0, 1),
+                "seconds_left": ins_secs,
+                "until": acct["insurance_until"] if plan else "",
+                "plans": [
+                    {
+                        "id": p.id, "name": p.name, "color": p.color, "price": p.price,
+                        "duration_days": p.duration_days, "savings_cap": p.savings_cap,
+                        "hy_coverage_pct": round(p.hy_coverage * 100.0, 1),
+                        "description": p.description,
+                    }
+                    for p in bank.INSURANCE_PLANS
+                ],
+            },
             "rates": {
                 "savings_daily": bank.SAVINGS_DAILY_RATE,
                 "high_yield_daily": bank.HIGH_YIELD_DAILY_RATE,
                 "high_yield_lock_hours": bank.HIGH_YIELD_LOCK_HOURS,
                 "high_yield_early_fee": bank.HIGH_YIELD_EARLY_FEE,
-                "insured_cap": bank.INSURED_CAP,
+                "insured_cap": eff_cap,
+                "base_insured_cap": bank.INSURED_CAP,
                 "max_interest_principal": bank.MAX_INTEREST_PRINCIPAL,
                 "origination_fee": bank.LOAN_ORIGINATION_FEE,
                 "late_fee_rate": bank.LATE_FEE_RATE,
                 "garnish_rate": bank.GARNISH_RATE,
                 "min_deposit": bank.MIN_DEPOSIT,
                 "min_loan": bank.MIN_LOAN,
+                "stock_brokerage_fee": bank.STOCK_BROKERAGE_FEE,
             },
             "credit": credit,
             "active_loans": active_loans,
@@ -1755,6 +1812,39 @@ class Database:
             "transactions": txs,
             "events": self.bank_events(10),
         }
+
+    def bank_buy_insurance(self, user_id: int, tier: str, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        plan = bank.insurance_plan(tier)
+        if not plan:
+            raise ValueError("Choose a valid insurance plan: silver, gold, or platinum.")
+        self._settle_bank_interest(user_id, now)
+        acct = self._bank_row(user_id, now)
+        if self.points(user_id) < plan.price:
+            raise ValueError(f"You need {plan.price:,} snake points in your wallet for {plan.name}.")
+        cur_plan, cur_secs = self._active_insurance(acct, now)
+        # Extending the same plan stacks time (capped at 30 days); switching starts a fresh 7-day policy
+        if cur_plan and cur_plan.id == plan.id and cur_secs > 0:
+            base_dt = _parse_iso(acct["insurance_until"])
+            new_until = min(now + timedelta(days=30), base_dt + timedelta(days=plan.duration_days))
+        else:
+            new_until = now + timedelta(days=plan.duration_days)
+        now_str = self._iso(now)
+        until_str = self._iso(new_until)
+        with self.db:
+            self.db.execute("UPDATE users SET points = points - ? WHERE id = ?", (plan.price, user_id))
+            self.db.execute("INSERT INTO ledger (user_id, amount, reason, created) VALUES (?, ?, ?, ?)",
+                            (user_id, -plan.price, f"bank: insurance {plan.id}", now_str))
+            self.db.execute(
+                "UPDATE bank_accounts SET insurance_tier = ?, insurance_until = ? WHERE user_id = ?",
+                (plan.id, until_str, user_id),
+            )
+            self._log_bank_tx(
+                user_id, "insurance", -plan.price,
+                f"Purchased {plan.name} ({plan.savings_cap:,} Savings cap, {int(plan.hy_coverage*100)}% HY cover)",
+                now_str,
+            )
+        return {**self.bank_info(user_id, now), "purchased": plan.id, "plan_name": plan.name, "price": plan.price}
 
     def bank_deposit(self, user_id: int, amount, account: str = "savings", now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
@@ -1956,9 +2046,12 @@ class Database:
                 sav, hy = acct["savings"], acct["high_yield"]
                 sav_delta, hy_delta = 0, 0
                 if ev["kind"] in ("heist", "dip"):
-                    uninsured_sav = max(0, sav - bank.INSURED_CAP)
+                    plan, _ = self._active_insurance(acct, now)
+                    eff_cap = max(bank.INSURED_CAP, plan.savings_cap) if plan else bank.INSURED_CAP
+                    hy_exposed = 1.0 - (plan.hy_coverage if plan else 0.0)
+                    uninsured_sav = max(0, sav - eff_cap)
                     sav_delta = -int(round(uninsured_sav * abs(ev["savings_rate"])))
-                    hy_delta = -int(round(hy * abs(ev["high_yield_rate"])))
+                    hy_delta = -int(round(hy * hy_exposed * abs(ev["high_yield_rate"])))
                 elif ev["kind"] == "boom":
                     sav_delta = int(round(min(sav, bank.MAX_INTEREST_PRINCIPAL) * ev["savings_rate"]))
                     hy_delta = int(round(min(hy, bank.MAX_INTEREST_PRINCIPAL) * ev["high_yield_rate"]))
@@ -2002,6 +2095,268 @@ class Database:
             return None
         return self.run_bank_risk_event(rng=rng, now=now)
 
+    # -- Snake Stock Exchange (economy-backed stocks)
+
+    def bank_economy_metrics(self, now: datetime | None = None) -> dict:
+        """Live server-wide economic telemetry powering the Snake Stock Exchange."""
+        now = now or datetime.now(timezone.utc)
+        day_ago = self._iso(now - timedelta(hours=24))
+        b = self.db.execute(
+            "SELECT COALESCE(SUM(savings), 0) AS sav, COALESCE(SUM(high_yield), 0) AS hy, "
+            "COUNT(*) AS cnt FROM bank_accounts WHERE savings > 0 OR high_yield > 0"
+        ).fetchone()
+        total_sav = int(b["sav"] or 0)
+        total_hy = int(b["hy"] or 0)
+        total_bank = total_sav + total_hy
+        loan_vol = int(self.db.execute(
+            "SELECT COALESCE(SUM(remaining_principal), 0) FROM bank_loans "
+            "WHERE status IN ('active', 'overdue', 'defaulted')"
+        ).fetchone()[0] or 0)
+        active_listings = int(self.db.execute("SELECT COUNT(*) FROM listings").fetchone()[0] or 0)
+
+        # Skin market sales & sale prices in the last 24h (ledger: 'market: bought ...' has negative price)
+        m24 = self.db.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(ABS(amount)), 0) AS vol "
+            "FROM ledger WHERE created >= ? AND reason LIKE 'market: bought%'",
+            (day_ago,),
+        ).fetchone()
+        skin_sales_24h = int(m24["cnt"] or 0)
+        skin_volume_24h = int(m24["vol"] or 0)
+        avg_skin_price = int(round(skin_volume_24h / skin_sales_24h)) if skin_sales_24h > 0 else 0
+
+        # General server gameplay income generated in the last 24h
+        inc = self.db.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total, COUNT(DISTINCT user_id) AS earners "
+            "FROM ledger WHERE created >= ? AND amount > 0 "
+            "AND reason NOT LIKE 'market:%' AND reason NOT LIKE 'trade:%' "
+            "AND reason NOT LIKE 'jackpot:%' AND reason NOT LIKE 'salary%' "
+            "AND reason NOT LIKE 'bank:%'",
+            (day_ago,),
+        ).fetchone()
+        income_24h = int(inc["total"] or 0)
+        active_earners_24h = int(inc["earners"] or 0)
+
+        # Market sentiment from latest vault event
+        last_ev = self.db.execute("SELECT kind FROM bank_events ORDER BY id DESC LIMIT 1").fetchone()
+        sentiment = 0.0
+        if last_ev:
+            sentiment = {"boom": 0.10, "heist": -0.08, "dip": -0.06}.get(last_ev["kind"], 0.0)
+
+        return {
+            "total_bank_points": total_bank,
+            "total_savings": total_sav,
+            "total_high_yield": total_hy,
+            "depositors": int(b["cnt"] or 0),
+            "active_loan_volume": loan_vol,
+            "active_listings": active_listings,
+            "skin_sales_24h": skin_sales_24h,
+            "skin_volume_24h": skin_volume_24h,
+            "avg_skin_price_24h": avg_skin_price,
+            "income_24h": income_24h,
+            "active_earners_24h": active_earners_24h,
+            "sentiment": sentiment,
+        }
+
+    def tick_stock_market(self, now: datetime | None = None, force: bool = False, rng=random) -> dict[str, int]:
+        """Advance stock candles when stale (every 5 minutes) or seed initial history."""
+        now = now or datetime.now(timezone.utc)
+        metrics = self.bank_economy_metrics(now)
+        last_row = self.db.execute("SELECT created FROM bank_stock_history ORDER BY id DESC LIMIT 1").fetchone()
+        if not last_row:
+            # Seed 12 gentle historical ticks leading into current live fundamentals
+            seed_rng = random.Random(42)
+            prices = {s.symbol: s.base_price for s in bank.STOCKS}
+            with self.db:
+                for i in range(12):
+                    ts = self._iso(now - timedelta(seconds=bank.STOCK_TICK_SECONDS * (11 - i)))
+                    prices = bank.step_stock_prices(metrics, prices, rng=seed_rng)
+                    for sym, px in prices.items():
+                        self.db.execute(
+                            "INSERT INTO bank_stock_history (symbol, price, created) VALUES (?, ?, ?)",
+                            (sym, px, ts),
+                        )
+            return prices
+
+        elapsed = (now - _parse_iso(last_row["created"])).total_seconds()
+        prev_prices: dict[str, int] = {}
+        for s in bank.STOCKS:
+            r = self.db.execute(
+                "SELECT price FROM bank_stock_history WHERE symbol = ? ORDER BY id DESC LIMIT 1",
+                (s.symbol,),
+            ).fetchone()
+            prev_prices[s.symbol] = int(r["price"]) if r else s.base_price
+
+        if not force and elapsed < bank.STOCK_TICK_SECONDS:
+            return prev_prices
+
+        prices = bank.step_stock_prices(metrics, prev_prices, rng=rng)
+        now_str = self._iso(now)
+        with self.db:
+            for sym, px in prices.items():
+                self.db.execute(
+                    "INSERT INTO bank_stock_history (symbol, price, created) VALUES (?, ?, ?)",
+                    (sym, px, now_str),
+                )
+            # Keep history compact per symbol
+            self.db.execute(
+                "DELETE FROM bank_stock_history WHERE id NOT IN "
+                "(SELECT id FROM bank_stock_history ORDER BY id DESC LIMIT ?)",
+                (bank.STOCK_HISTORY_LIMIT * len(bank.STOCKS) * 2,),
+            )
+        return prices
+
+    def bank_stock_market(self, user_id: int | None = None, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        self.tick_stock_market(now)
+        metrics = self.bank_economy_metrics(now)
+        targets = bank.stock_fundamental_targets(metrics)
+        holdings: dict[str, tuple[int, float]] = {}
+        if user_id is not None:
+            for r in self.db.execute(
+                "SELECT symbol, shares, avg_cost FROM bank_holdings WHERE user_id = ? AND shares > 0",
+                (user_id,),
+            ).fetchall():
+                holdings[r["symbol"]] = (int(r["shares"]), float(r["avg_cost"]))
+
+        stocks_out = []
+        port_val = 0
+        port_cost = 0
+        for s in bank.STOCKS:
+            rows = self.db.execute(
+                "SELECT price, created FROM bank_stock_history WHERE symbol = ? ORDER BY id DESC LIMIT ?",
+                (s.symbol, bank.STOCK_HISTORY_LIMIT),
+            ).fetchall()
+            hist = [int(r["price"]) for r in reversed(rows)]
+            price = hist[-1] if hist else s.base_price
+            open_px = hist[0] if len(hist) >= 2 else price
+            prev_px = hist[-2] if len(hist) >= 2 else price
+            change = price - prev_px
+            change_pct = round(((price - open_px) / open_px) * 100.0, 2) if open_px > 0 else 0.0
+            shares, avg_cost = holdings.get(s.symbol, (0, 0.0))
+            val = shares * price
+            cost_basis = int(round(shares * avg_cost))
+            pnl = val - cost_basis
+            pnl_pct = round((pnl / cost_basis) * 100.0, 2) if cost_basis > 0 else 0.0
+            port_val += val
+            port_cost += cost_basis
+            stocks_out.append({
+                "symbol": s.symbol,
+                "name": s.name,
+                "sector": s.sector,
+                "color": s.color,
+                "price": price,
+                "target_price": int(round(targets[s.symbol])),
+                "prev_price": prev_px,
+                "change": change,
+                "change_pct": change_pct,
+                "high": max(hist) if hist else price,
+                "low": min(hist) if hist else price,
+                "driver_label": s.driver_label,
+                "description": s.description,
+                "history": hist,
+                "shares": shares,
+                "avg_cost": round(avg_cost, 1),
+                "value": val,
+                "pnl": pnl,
+                "pnl_pct": pnl_pct,
+            })
+
+        return {
+            "wallet": self.points(user_id) if user_id is not None else 0,
+            "fee_rate": bank.STOCK_BROKERAGE_FEE,
+            "max_shares": bank.MAX_SHARES_PER_STOCK,
+            "metrics": metrics,
+            "stocks": stocks_out,
+            "portfolio_value": port_val,
+            "portfolio_cost": port_cost,
+            "portfolio_pnl": port_val - port_cost,
+        }
+
+    def bank_buy_stock(self, user_id: int, symbol: str, shares, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        sym = str(symbol or "").strip().upper()
+        if sym not in bank.STOCK_BY_SYMBOL:
+            raise ValueError("Unknown stock ticker symbol.")
+        try:
+            qty = int(shares)
+        except (TypeError, ValueError):
+            raise ValueError("Enter a whole number of shares.") from None
+        if qty < 1:
+            raise ValueError("Buy at least 1 share.")
+        prices = self.tick_stock_market(now)
+        price = prices[sym]
+        row = self.db.execute(
+            "SELECT shares, avg_cost FROM bank_holdings WHERE user_id = ? AND symbol = ?",
+            (user_id, sym),
+        ).fetchone()
+        cur_shares = int(row["shares"]) if row else 0
+        cur_avg = float(row["avg_cost"]) if row else 0.0
+        if cur_shares + qty > bank.MAX_SHARES_PER_STOCK:
+            raise ValueError(f"Maximum holding is {bank.MAX_SHARES_PER_STOCK:,} shares per stock.")
+        gross = price * qty
+        fee = bank.stock_trade_fee(gross)
+        total_cost = gross + fee
+        if self.points(user_id) < total_cost:
+            raise ValueError(f"Need {total_cost:,} snake points (incl. {fee:,} fee).")
+        new_shares = cur_shares + qty
+        new_avg = ((cur_shares * cur_avg) + gross) / new_shares
+        now_str = self._iso(now)
+        with self.db:
+            self.db.execute("UPDATE users SET points = points - ? WHERE id = ?", (total_cost, user_id))
+            self.db.execute("INSERT INTO ledger (user_id, amount, reason, created) VALUES (?, ?, ?, ?)",
+                            (user_id, -total_cost, f"bank: stock buy {sym}", now_str))
+            self.db.execute(
+                "INSERT INTO bank_holdings (user_id, symbol, shares, avg_cost) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, symbol) DO UPDATE SET shares = excluded.shares, avg_cost = excluded.avg_cost",
+                (user_id, sym, new_shares, new_avg),
+            )
+            self._log_bank_tx(user_id, "stock_buy", -total_cost, f"Bought {qty:,} {sym} @ {price:,} (fee {fee:,})", now_str)
+        return {**self.bank_stock_market(user_id, now), "bought": qty, "symbol": sym, "price": price, "fee": fee, "total": total_cost}
+
+    def bank_sell_stock(self, user_id: int, symbol: str, shares, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        sym = str(symbol or "").strip().upper()
+        if sym not in bank.STOCK_BY_SYMBOL:
+            raise ValueError("Unknown stock ticker symbol.")
+        prices = self.tick_stock_market(now)
+        price = prices[sym]
+        row = self.db.execute(
+            "SELECT shares, avg_cost FROM bank_holdings WHERE user_id = ? AND symbol = ?",
+            (user_id, sym),
+        ).fetchone()
+        cur_shares = int(row["shares"]) if row else 0
+        if cur_shares < 1:
+            raise ValueError(f"You don't own any shares of {sym}.")
+        if shares is None or str(shares).strip().lower() == "all":
+            qty = cur_shares
+        else:
+            try:
+                qty = int(shares)
+            except (TypeError, ValueError):
+                raise ValueError("Enter a whole number of shares.") from None
+            if qty < 1:
+                raise ValueError("Sell at least 1 share.")
+            if qty > cur_shares:
+                raise ValueError(f"You only own {cur_shares:,} shares of {sym}.")
+        gross = price * qty
+        fee = bank.stock_trade_fee(gross)
+        net = max(1, gross - fee)
+        rem = cur_shares - qty
+        now_str = self._iso(now)
+        with self.db:
+            self.db.execute("UPDATE users SET points = points + ? WHERE id = ?", (net, user_id))
+            self.db.execute("INSERT INTO ledger (user_id, amount, reason, created) VALUES (?, ?, ?, ?)",
+                            (user_id, net, f"bank: stock sell {sym}", now_str))
+            if rem > 0:
+                self.db.execute(
+                    "UPDATE bank_holdings SET shares = ? WHERE user_id = ? AND symbol = ?",
+                    (rem, user_id, sym),
+                )
+            else:
+                self.db.execute("DELETE FROM bank_holdings WHERE user_id = ? AND symbol = ?", (user_id, sym))
+            self._log_bank_tx(user_id, "stock_sell", net, f"Sold {qty:,} {sym} @ {price:,} (fee {fee:,})", now_str)
+        return {**self.bank_stock_market(user_id, now), "sold": qty, "symbol": sym, "price": price, "fee": fee, "net": net}
+
     # -- scratch-style game studio & community hub
 
     def _studio_game_dict(self, r: sqlite3.Row, me: int | None = None, full: bool = False) -> dict:
@@ -2037,6 +2392,8 @@ class Database:
         }
         if full:
             out["config"] = config
+            raw_assets = json.loads(r["assets"]) if "assets" in r.keys() and r["assets"] else {}
+            out["assets"] = {"sprites": raw_assets.get("sprites", []), "sounds": raw_assets.get("sounds", [])}
             out["scripts"] = json.loads(r["scripts"])
             if r["remixed_from"]:
                 parent = self.db.execute(
@@ -2113,10 +2470,10 @@ class Database:
         proj = studio.validate_project(data)
         now_str = now_iso()
         cur = self.db.execute(
-            "INSERT INTO studio_games (author_id, title, description, tags, config, scripts, block_count, "
-            "published, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO studio_games (author_id, title, description, tags, config, assets, scripts, block_count, "
+            "published, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, proj["title"], proj["description"], json.dumps(proj["tags"]),
-             json.dumps(proj["config"]), json.dumps(proj["scripts"]), proj["block_count"],
+             json.dumps(proj["config"]), json.dumps(proj["assets"]), json.dumps(proj["scripts"]), proj["block_count"],
              1 if proj["published"] else 0, now_str, now_str),
         )
         self.db.commit()
@@ -2134,10 +2491,10 @@ class Database:
             raise PermissionError("You can only edit your own games.")
         proj = studio.validate_project(data)
         self.db.execute(
-            "UPDATE studio_games SET title = ?, description = ?, tags = ?, config = ?, scripts = ?, "
+            "UPDATE studio_games SET title = ?, description = ?, tags = ?, config = ?, assets = ?, scripts = ?, "
             "block_count = ?, published = ?, updated = ? WHERE id = ?",
             (proj["title"], proj["description"], json.dumps(proj["tags"]),
-             json.dumps(proj["config"]), json.dumps(proj["scripts"]), proj["block_count"],
+             json.dumps(proj["config"]), json.dumps(proj["assets"]), json.dumps(proj["scripts"]), proj["block_count"],
              1 if proj["published"] else 0, now_iso(), gid),
         )
         self.db.commit()
@@ -2188,10 +2545,10 @@ class Database:
         title = f"{orig['title'][:52].strip()} (Remix)"
         now_str = now_iso()
         cur = self.db.execute(
-            "INSERT INTO studio_games (author_id, title, description, tags, config, scripts, block_count, "
-            "published, remixed_from, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+            "INSERT INTO studio_games (author_id, title, description, tags, config, assets, scripts, block_count, "
+            "published, remixed_from, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
             (user_id, title, orig["description"], json.dumps(orig["tags"]),
-             json.dumps(orig["config"]), json.dumps(orig["scripts"]), orig["block_count"],
+             json.dumps(orig["config"]), json.dumps(orig.get("assets", {})), json.dumps(orig["scripts"]), orig["block_count"],
              orig["id"], now_str, now_str),
         )
         self.db.commit()
@@ -2775,9 +3132,13 @@ class Server:
         r.add_get("/api/bank", self.bank_status)
         r.add_post("/api/bank/deposit", self.bank_deposit)
         r.add_post("/api/bank/withdraw", self.bank_withdraw)
+        r.add_post("/api/bank/insurance/buy", self.bank_insurance_buy)
         r.add_post("/api/bank/loan/apply", self.bank_loan_apply)
         r.add_post("/api/bank/loan/repay", self.bank_loan_repay)
         r.add_get("/api/bank/events", self.bank_events)
+        r.add_get("/api/bank/market", self.bank_market)
+        r.add_post("/api/bank/stocks/buy", self.bank_stocks_buy)
+        r.add_post("/api/bank/stocks/sell", self.bank_stocks_sell)
         r.add_get("/api/studio/templates", self.studio_templates)
         r.add_get("/api/studio/games", self.studio_list)
         r.add_post("/api/studio/games", self.studio_create)
@@ -3569,6 +3930,37 @@ class Server:
 
     async def bank_events(self, request: web.Request) -> web.Response:
         return web.json_response({"events": self.db.bank_events(20), "insured_cap": bank.INSURED_CAP})
+
+    async def bank_insurance_buy(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to buy vault insurance.")
+        data = await self.body(request)
+        try:
+            res = self.db.bank_buy_insurance(user["id"], str(data.get("tier", "")))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def bank_market(self, request: web.Request) -> web.Response:
+        me = self.db.user_for(self.token(request))
+        return web.json_response(self.db.bank_stock_market(me["id"] if me else None))
+
+    async def bank_stocks_buy(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to buy shares on the Snake Exchange.")
+        data = await self.body(request)
+        try:
+            res = self.db.bank_buy_stock(user["id"], str(data.get("symbol", "")), data.get("shares"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def bank_stocks_sell(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to sell shares on the Snake Exchange.")
+        data = await self.body(request)
+        try:
+            res = self.db.bank_sell_stock(user["id"], str(data.get("symbol", "")), data.get("shares"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
 
     # -- scratch-style game studio
 

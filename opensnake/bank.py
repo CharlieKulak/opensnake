@@ -59,20 +59,68 @@ def roll_risk_event(rng=random) -> dict:
     }
 
 
-def savings_risk_split(savings: int, high_yield: int) -> dict:
+@dataclass(frozen=True)
+class InsurancePlan:
+    id: str
+    name: str
+    color: str
+    price: int
+    duration_days: int
+    savings_cap: int
+    hy_coverage: float   # fraction of High-Yield Vault losses covered during heists/dips
+    description: str
+
+
+INSURANCE_PLANS = [
+    InsurancePlan(
+        "silver", "Silver Vault Shield", "#94a3b8", 3_500, 7, 250_000, 0.35,
+        "Insures Standard Savings up to 250,000 pts and covers 35% of High-Yield heist/dip losses for 7 days.",
+    ),
+    InsurancePlan(
+        "gold", "Gold Vault Fortress", "#f59e0b", 12_000, 7, 1_000_000, 0.65,
+        "Insures Standard Savings up to 1,000,000 pts and covers 65% of High-Yield heist/dip losses for 7 days.",
+    ),
+    InsurancePlan(
+        "platinum", "Platinum Sovereign Policy", "#38bdf8", 35_000, 7, 5_000_000, 0.90,
+        "Insures Standard Savings up to 5,000,000 pts and covers 90% of High-Yield heist/dip losses for 7 days.",
+    ),
+]
+INSURANCE_BY_ID = {p.id: p for p in INSURANCE_PLANS}
+
+
+def insurance_plan(tier: str | None) -> InsurancePlan | None:
+    return INSURANCE_BY_ID.get(str(tier or "").strip().lower())
+
+
+def savings_risk_split(
+    savings: int,
+    high_yield: int,
+    *,
+    insured_cap: int = INSURED_CAP,
+    hy_coverage: float = 0.0,
+) -> dict:
     """How much of a player's bank holdings is insured vs. exposed to risk events."""
     savings = max(0, int(savings))
     high_yield = max(0, int(high_yield))
-    insured = min(savings, INSURED_CAP)
-    uninsured_savings = max(0, savings - INSURED_CAP)
-    uninsured_total = uninsured_savings + high_yield
+    eff_cap = max(INSURED_CAP, int(insured_cap))
+    hy_cov = max(0.0, min(0.95, float(hy_coverage)))
+
+    insured_savings = min(savings, eff_cap)
+    uninsured_savings = max(0, savings - eff_cap)
+    insured_hy = int(round(high_yield * hy_cov))
+    uninsured_hy = max(0, high_yield - insured_hy)
+    insured_total = insured_savings + insured_hy
+    uninsured_total = uninsured_savings + uninsured_hy
     total = savings + high_yield
     return {
         "total": total,
-        "insured": insured,
-        "insured_cap": INSURED_CAP,
+        "insured": insured_total,
+        "insured_savings": insured_savings,
+        "insured_high_yield": insured_hy,
+        "insured_cap": eff_cap,
+        "hy_coverage_pct": round(hy_cov * 100.0, 1),
         "uninsured_savings": uninsured_savings,
-        "uninsured_high_yield": high_yield,
+        "uninsured_high_yield": uninsured_hy,
         "at_risk": uninsured_total,
         "at_risk_pct": round((uninsured_total / total) * 100, 1) if total > 0 else 0.0,
     }
@@ -240,6 +288,121 @@ def loan_origination_fee(amount: int) -> int:
     return max(10, int(round(amount * LOAN_ORIGINATION_FEE)))
 
 
+# ---- Snake Stock Exchange (economy-backed equities) ----------------------------------
+
+STOCK_BROKERAGE_FEE = 0.015        # 1.5% trade fee on buys and sells (prevents wash trading)
+MAX_SHARES_PER_STOCK = 50_000
+STOCK_TICK_SECONDS = 300           # record a fresh market candle every 5 minutes (or on trade/query when stale)
+STOCK_HISTORY_LIMIT = 48
+
+
+@dataclass(frozen=True)
+class StockDef:
+    symbol: str
+    name: str
+    sector: str
+    color: str
+    base_price: int
+    min_price: int
+    max_price: int
+    driver_label: str
+    description: str
+
+
+STOCKS = [
+    StockDef(
+        "SNKB", "First Snake Bancorp", "Banking & Vaults", "#22c55e",
+        100, 20, 25_000,
+        "Total Snake Points in Bank Vaults",
+        "Tracks total snake points deposited across all players' Savings & High-Yield Vaults plus active credit volume.",
+    ),
+    StockDef(
+        "SKIN", "Skin Exchange Corp", "Cosmetics Market", "#ec4899",
+        120, 25, 30_000,
+        "Skin Listings, Sales & Sale Prices",
+        "Driven by how many players are listing, buying, and selling skins and the average sale prices on the Market.",
+    ),
+    StockDef(
+        "EARN", "Viper Labor Index", "Gameplay Income", "#38bdf8",
+        80, 15, 20_000,
+        "Server-Wide Income Generated (24h)",
+        "Rises when players generate snake points across single-player rounds, speedruns, story mode, and online matches.",
+    ),
+    StockDef(
+        "GOLD", "Snake Composite 500", "Total Economy ETF", "#f59e0b",
+        250, 50, 60_000,
+        "Composite of Bank, Skins & Income",
+        "Broad market index blending total bank reserves, skin market volume/prices, server income, and vault sentiment.",
+    ),
+]
+STOCK_BY_SYMBOL = {s.symbol: s for s in STOCKS}
+
+
+def stock_fundamental_targets(metrics: dict) -> dict[str, float]:
+    """Compute fundamental fair-value share prices from live server economy telemetry."""
+    bank_tvl = max(0, int(metrics.get("total_bank_points", 0)))
+    loan_vol = max(0, int(metrics.get("active_loan_volume", 0)))
+    listings = max(0, int(metrics.get("active_listings", 0)))
+    skin_sales = max(0, int(metrics.get("skin_sales_24h", 0)))
+    skin_vol = max(0, int(metrics.get("skin_volume_24h", 0)))
+    avg_skin = max(0, int(metrics.get("avg_skin_price_24h", 0)))
+    income_24h = max(0, int(metrics.get("income_24h", 0)))
+    earners_24h = max(0, int(metrics.get("active_earners_24h", 0)))
+    sentiment = float(metrics.get("sentiment", 0.0))  # -0.15 .. +0.15 from recent bank risk events
+
+    # 1. SNKB: grows smoothly with log/sqrt of total bank TVL + loan book
+    snkb_mult = 1.0 + math.log1p(bank_tvl / 25_000.0) * 0.65 + math.log1p(loan_vol / 15_000.0) * 0.25 + sentiment
+    snkb = max(20.0, min(25_000.0, 100.0 * max(0.35, snkb_mult)))
+
+    # 2. SKIN: driven by active skin market listings, sales count, volume, and avg sale price
+    skin_mult = (
+        1.0
+        + math.log1p(listings / 4.0) * 0.22
+        + math.log1p(skin_sales / 2.0) * 0.35
+        + math.log1p(skin_vol / 20_000.0) * 0.45
+        + math.log1p(avg_skin / 5_000.0) * 0.30
+    )
+    skin = max(25.0, min(30_000.0, 120.0 * max(0.35, skin_mult)))
+
+    # 3. EARN: driven by 24h server-wide gameplay income & active earners
+    earn_mult = (
+        1.0
+        + math.log1p(income_24h / 15_000.0) * 0.60
+        + math.log1p(earners_24h / 2.0) * 0.30
+    )
+    earn = max(15.0, min(20_000.0, 80.0 * max(0.35, earn_mult)))
+
+    # 4. GOLD: weighted composite ETF of the whole snake economy
+    comp_ratio = (snkb / 100.0) * 0.35 + (skin / 120.0) * 0.35 + (earn / 80.0) * 0.30
+    gold = max(50.0, min(60_000.0, 250.0 * max(0.35, comp_ratio * (1.0 + sentiment * 0.6))))
+
+    return {
+        "SNKB": round(snkb, 2),
+        "SKIN": round(skin, 2),
+        "EARN": round(earn, 2),
+        "GOLD": round(gold, 2),
+    }
+
+
+def step_stock_prices(metrics: dict, prev_prices: dict[str, int] | None = None, rng=random) -> dict[str, int]:
+    """Blend previous stock prices smoothly toward live economic fundamentals with gentle market drift."""
+    targets = stock_fundamental_targets(metrics)
+    prev = prev_prices or {}
+    out: dict[str, int] = {}
+    for st in STOCKS:
+        tgt = targets[st.symbol]
+        cur = float(prev.get(st.symbol, tgt))
+        blended = cur * 0.65 + tgt * 0.35
+        jitter = rng.uniform(-0.025, 0.025)
+        nxt = int(round(blended * (1.0 + jitter)))
+        out[st.symbol] = max(st.min_price, min(st.max_price, nxt))
+    return out
+
+
+def stock_trade_fee(gross: int) -> int:
+    return max(1, int(round(gross * STOCK_BROKERAGE_FEE)))
+
+
 def bank_catalog() -> dict:
     """Banking constants exported to clients via catalog.json."""
     return {
@@ -256,6 +419,33 @@ def bank_catalog() -> dict:
         "garnish_rate": GARNISH_RATE,
         "credit_min": CREDIT_MIN,
         "credit_max": CREDIT_MAX,
+        "stock_brokerage_fee": STOCK_BROKERAGE_FEE,
+        "max_shares_per_stock": MAX_SHARES_PER_STOCK,
+        "insurance_plans": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "color": p.color,
+                "price": p.price,
+                "duration_days": p.duration_days,
+                "savings_cap": p.savings_cap,
+                "hy_coverage": p.hy_coverage,
+                "description": p.description,
+            }
+            for p in INSURANCE_PLANS
+        ],
+        "stocks": [
+            {
+                "symbol": s.symbol,
+                "name": s.name,
+                "sector": s.sector,
+                "color": s.color,
+                "base_price": s.base_price,
+                "driver_label": s.driver_label,
+                "description": s.description,
+            }
+            for s in STOCKS
+        ],
         "tiers": [
             {
                 "min_score": t.min_score,

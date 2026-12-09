@@ -204,3 +204,173 @@ class BankTests(ServerTestCase):
         self.assertIn("OpenSnake Bank", text)
         r_js = await self.client.get("/bank/app.js")
         self.assertEqual(r_js.status, 200)
+
+    async def test_buyable_vault_insurance_and_heist_protection(self):
+        tok_ins = await self.account("insured_vip")
+        await self.account("uninsured_joe")
+        db = self.server.db
+        u_ins = db.user_row("insured_vip")["id"]
+        u_un = db.user_row("uninsured_joe")["id"]
+        db.add_points(u_ins, 500_000, "test")
+        db.add_points(u_un, 500_000, "test")
+
+        # Buy Silver policy via HTTP
+        st, res = await self.post("/api/bank/insurance/buy", {"tier": "silver"}, tok_ins)
+        self.assertEqual(st, 200, res)
+        self.assertEqual(res["purchased"], "silver")
+        self.assertEqual(res["plan_name"], "Silver Vault Shield")
+        self.assertEqual(res["insurance"]["tier"], "silver")
+        self.assertTrue(res["insurance"]["active"])
+        self.assertEqual(res["insurance"]["savings_cap"], 250_000)
+        self.assertEqual(res["insurance"]["hy_coverage_pct"], 35)
+        self.assertEqual(res["wallet"], 500_000 - 3_500)
+
+        # Renewing same tier stacks duration (~14 days)
+        st2, res2 = await self.post("/api/bank/insurance/buy", {"tier": "silver"}, tok_ins)
+        self.assertEqual(st2, 200, res2)
+        self.assertGreater(res2["insurance"]["seconds_left"], 12 * 86400)
+
+        # Upgrade to Gold policy (1M savings cap, 65% High-Yield coverage)
+        st3, res3 = await self.post("/api/bank/insurance/buy", {"tier": "gold"}, tok_ins)
+        self.assertEqual(st3, 200, res3)
+        self.assertEqual(res3["insurance"]["tier"], "gold")
+        self.assertEqual(res3["insurance"]["savings_cap"], 1_000_000)
+        self.assertEqual(res3["insurance"]["hy_coverage_pct"], 65)
+
+        # Both deposit identical amounts: 300k savings + 100k high_yield
+        now = datetime.now(timezone.utc)
+        db.bank_deposit(u_ins, 300_000, "savings", now=now)
+        db.bank_deposit(u_ins, 100_000, "high_yield", now=now)
+        db.bank_deposit(u_un, 300_000, "savings", now=now)
+        db.bank_deposit(u_un, 100_000, "high_yield", now=now)
+
+        # Risk split reflects Gold coverage on insured_vip
+        info_ins_before = db.bank_info(u_ins, now=now)
+        self.assertEqual(info_ins_before["risk"]["insured_savings"], 300_000)
+        self.assertEqual(info_ins_before["risk"]["uninsured_savings"], 0)
+        self.assertEqual(info_ins_before["risk"]["insured_high_yield"], 65_000)
+        self.assertEqual(info_ins_before["risk"]["uninsured_high_yield"], 35_000)
+
+        # Trigger a Vault Heist
+        ev = db.run_bank_risk_event(rng=random.Random(123), now=now, force_kind="heist")
+        self.assertEqual(ev["kind"], "heist")
+
+        info_ins = db.bank_info(u_ins, now=now)
+        info_un = db.bank_info(u_un, now=now)
+
+        # Gold VIP's 300k savings is 100% untouched; uninsured Joe lost a chunk above 50k
+        self.assertEqual(info_ins["savings"], 300_000)
+        self.assertLess(info_un["savings"], 300_000)
+
+        # Gold VIP's High-Yield loss is 65% smaller than Joe's High-Yield loss
+        loss_hy_ins = 100_000 - info_ins["high_yield"]
+        loss_hy_un = 100_000 - info_un["high_yield"]
+        self.assertGreater(loss_hy_un, 0)
+        self.assertLess(loss_hy_ins, loss_hy_un)
+        self.assertAlmostEqual(loss_hy_ins / loss_hy_un, 0.35, delta=0.05)
+
+        # Invalid tier rejected
+        st_bad, _ = await self.post("/api/bank/insurance/buy", {"tier": "diamond"}, tok_ins)
+        self.assertEqual(st_bad, 400)
+
+    async def test_stock_market_economy_metrics_and_trading(self):
+        tok_trader = await self.account("wallstreet")
+        await self.account("seller")
+        db = self.server.db
+        u_trader = db.user_row("wallstreet")["id"]
+        u_seller = db.user_row("seller")["id"]
+
+        # Public market view works without login
+        st_pub, pub = await self.get("/api/bank/market")
+        self.assertEqual(st_pub, 200, pub)
+        self.assertEqual(pub["wallet"], 0)
+        self.assertEqual(len(pub["stocks"]), 4)
+        self.assertIn("metrics", pub)
+        base_targets = bank.stock_fundamental_targets(pub["metrics"])
+
+        # Simulate real server economy activity:
+        # 1) Gameplay income
+        db.add_points(u_trader, 120_000, "round")
+        db.add_points(u_seller, 45_000, "story: s1-01")
+        # 2) Bank deposits
+        now = datetime.now(timezone.utc)
+        db.bank_deposit(u_trader, 50_000, "savings", now=now)
+        # 3) Skin market activity (active listing + completed purchase)
+        db.add_points(u_trader, -15_000, "market: bought gold")
+        db.add_points(u_seller, 14_250, "market: sold gold")
+        db.add_points(u_trader, -25_000, "market: bought neon")
+        db.add_points(u_seller, 23_750, "market: sold neon")
+        db.db.execute(
+            "INSERT INTO listings (seller, item, price, created) VALUES (?, ?, ?, ?)",
+            (u_seller, "gold", 20_000, now.isoformat()),
+        )
+        db.db.commit()
+
+        metrics = db.bank_economy_metrics(now=now)
+        self.assertEqual(metrics["total_bank_points"], 50_000)
+        self.assertEqual(metrics["active_listings"], 1)
+        self.assertEqual(metrics["skin_sales_24h"], 2)
+        self.assertEqual(metrics["skin_volume_24h"], 40_000)
+        self.assertEqual(metrics["avg_skin_price_24h"], 20_000)
+        self.assertEqual(metrics["income_24h"], 165_000)
+        self.assertEqual(metrics["active_earners_24h"], 2)
+
+        # Fundamental targets for SNKB, SKIN, EARN, GOLD should all rise with the booming economy
+        booming_targets = bank.stock_fundamental_targets(metrics)
+        for sym in ("SNKB", "SKIN", "EARN", "GOLD"):
+            self.assertGreater(booming_targets[sym], base_targets[sym], f"{sym} should rise with economy")
+
+        # Tick the stock market multiple times and confirm prices move upward
+        t_tick = now + timedelta(minutes=10)
+        for i in range(6):
+            db.tick_stock_market(now=t_tick + timedelta(minutes=6 * i), force=True, rng=random.Random(100 + i))
+
+        st_m, mkt = await self.get("/api/bank/market", tok_trader)
+        self.assertEqual(st_m, 200, mkt)
+        self.assertGreater(mkt["wallet"], 0)
+        snkb = next(s for s in mkt["stocks"] if s["symbol"] == "SNKB")
+        self.assertGreater(len(snkb["history"]), 2)
+        self.assertGreater(snkb["price"], 100)
+
+        # Buy 10 shares of SNKB
+        wallet_before = mkt["wallet"]
+        st_b, res_b = await self.post("/api/bank/stocks/buy", {"symbol": "SNKB", "shares": 10}, tok_trader)
+        self.assertEqual(st_b, 200, res_b)
+        self.assertEqual(res_b["bought"], 10)
+        self.assertEqual(res_b["fee"], bank.stock_trade_fee(res_b["price"] * 10))
+        self.assertEqual(res_b["wallet"], wallet_before - res_b["total"])
+        snkb_after = next(s for s in res_b["stocks"] if s["symbol"] == "SNKB")
+        self.assertEqual(snkb_after["shares"], 10)
+        self.assertEqual(snkb_after["avg_cost"], float(res_b["price"]))
+
+        # Sell 4 shares of SNKB
+        wallet_mid = res_b["wallet"]
+        st_s1, res_s1 = await self.post("/api/bank/stocks/sell", {"symbol": "SNKB", "shares": 4}, tok_trader)
+        self.assertEqual(st_s1, 200, res_s1)
+        self.assertEqual(res_s1["sold"], 4)
+        self.assertEqual(res_s1["wallet"], wallet_mid + res_s1["net"])
+        snkb_mid = next(s for s in res_s1["stocks"] if s["symbol"] == "SNKB")
+        self.assertEqual(snkb_mid["shares"], 6)
+
+        # Sell remaining ("all")
+        st_s2, res_s2 = await self.post("/api/bank/stocks/sell", {"symbol": "SNKB", "shares": "all"}, tok_trader)
+        self.assertEqual(st_s2, 200, res_s2)
+        self.assertEqual(res_s2["sold"], 6)
+        self.assertEqual(res_s2["portfolio_value"], 0)
+        snkb_zero = next(s for s in res_s2["stocks"] if s["symbol"] == "SNKB")
+        self.assertEqual(snkb_zero["shares"], 0)
+
+        # Error cases
+        self.assertEqual((await self.post("/api/bank/stocks/buy", {"symbol": "NOPE", "shares": 1}, tok_trader))[0], 400)
+        self.assertEqual((await self.post("/api/bank/stocks/sell", {"symbol": "SNKB", "shares": 1}, tok_trader))[0], 400)
+        self.assertEqual((await self.post("/api/bank/stocks/buy", {"symbol": "SNKB", "shares": 99_999}, tok_trader))[0], 400)
+
+        # Insurance & stock trading on a fresh user never inflate leaderboard earned points
+        tok_clean = await self.account("clean_trader")
+        u_clean = db.user_row("clean_trader")["id"]
+        db.bank_apply_loan(u_clean, 4_000, 3, now=now)
+        await self.post("/api/bank/insurance/buy", {"tier": "silver"}, tok_clean)
+        await self.post("/api/bank/stocks/buy", {"symbol": "EARN", "shares": 2}, tok_clean)
+        await self.post("/api/bank/stocks/sell", {"symbol": "EARN", "shares": "all"}, tok_clean)
+        names = [r["name"] for r in db.rankings()]
+        self.assertNotIn("clean_trader", names)

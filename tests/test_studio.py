@@ -136,3 +136,32 @@ class StudioTests(ServerTestCase):
         self.assertIn("OpenSnake Studio", await r.text())
         self.assertEqual((await self.client.get("/studio/engine.js")).status, 200)
         self.assertEqual((await self.client.get("/studio/app.js")).status, 200)
+
+    async def test_assets_npcs_dialogue_and_move_modes_persist_and_remix(self):
+        alice = await self.account("rpgmaker")
+        bob = await self.account("remixer")
+        tpl = next(t for t in studio.TEMPLATES if t["id"] == "whispering_woods")
+
+        # Save rich RPG template with PNG sprites, synth sounds, NPCs, dialogue, and functions
+        st, created = await self.post("/api/studio/games", tpl, alice)
+        self.assertEqual(st, 200, created)
+        self.assertEqual(created["config"]["move_mode"], "step")
+        self.assertEqual(len(created["assets"]["sprites"]), 2)
+        self.assertEqual(len(created["assets"]["sounds"]), 2)
+        self.assertEqual(created["config"]["initial_npcs"][0]["id"], "elder")
+
+        # Remix preserves assets (sprites + sounds) and config
+        st, remixed = await self.post(f"/api/studio/games/{created['id']}/remix", {}, bob)
+        self.assertEqual(st, 200, remixed)
+        self.assertEqual(len(remixed["assets"]["sprites"]), 2)
+        self.assertEqual(len(remixed["assets"]["sounds"]), 2)
+        self.assertEqual(remixed["config"]["head_sprite"], "hero")
+
+        # Invalid PNG data is rejected
+        bad = {
+            "title": "Bad Sprite",
+            "assets": {"sprites": [{"id": "bad", "name": "Bad", "png": "bm90IGEgcG5n"}]},
+            "scripts": [],
+        }
+        st, _ = await self.post("/api/studio/games", bad, alice)
+        self.assertEqual(st, 400)
