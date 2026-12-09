@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenSnake Bank &amp; Credit Bureau</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">🐍</span>
+      <div>
+        <h1>OpenSnake Bank</h1>
+        <span class="subtitle">Vaults · Yield · Credit Bureau · Loans</span>
+      </div>
+    </div>
+    <nav class="nav-links">
+      <a href="/bank/" class="active">🏦 Bank</a>
+      <a href="/studio/">🧩 Game Studio</a>
+      <a href="/">🎮 Play Game</a>
+    </nav>
+    <div class="user-bar" id="userBar">
+      <button class="btn btn-primary" id="openAuthBtn">Log In / Sign Up</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <section id="loggedOutCard" class="hero-card">
+      <h2>Welcome to First National Snake Bank</h2>
+      <p>Grow your snake points with compounding savings vaults, manage heist &amp; market risks, build your realistic 300–850 credit score, and take out loans.</p>
+      <div class="feature-grid">
+        <div class="mini-card">
+          <h3>🛡️ Standard Savings</h3>
+          <p><strong>3.0% / day</strong> interest. First <strong>50,000</strong> snake points are 100% SnakeDIC insured. Withdraw anytime for free.</p>
+        </div>
+        <div class="mini-card">
+          <h3>⚡ High-Yield Vault</h3>
+          <p><strong>7.5% / day</strong> interest, but 48-hour maturity lock (10% early fee) and <strong>100% exposed</strong> to vault heists &amp; market dips.</p>
+        </div>
+        <div class="mini-card">
+          <h3>📊 Credit &amp; Loans</h3>
+          <p>Build a 300–850 credit score for bigger limits &amp; lower daily rates. Overdue loans trigger late fees, credit drops, and 30% earnings garnishment.</p>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-lg" id="heroAuthBtn">Log In with OpenSnake Account</button>
+    </section>
+
+    <div id="bankApp" class="hidden">
+      <div id="garnishAlert" class="alert alert-danger hidden">
+        ⚠️ <strong>Automatic Garnishment Active:</strong> You have an overdue loan. 30% of your gameplay earnings are automatically diverted toward repayment until cleared.
+      </div>
+
+      <!-- Summary Cards -->
+      <section class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Wallet (Cash on Hand)</div>
+          <div class="stat-value" id="walletVal">0</div>
+          <div class="stat-hint">0% yield · 100% safe from bank heists</div>
+        </div>
+        <div class="stat-card accent-green">
+          <div class="stat-label">Standard Savings Vault</div>
+          <div class="stat-value" id="savingsVal">0</div>
+          <div class="stat-hint" id="savingsRateHint">3.0%/day · First 50,000 insured</div>
+        </div>
+        <div class="stat-card accent-amber">
+          <div class="stat-label">High-Yield Risk Vault</div>
+          <div class="stat-value" id="hyVal">0</div>
+          <div class="stat-hint" id="hyLockHint">7.5%/day · Unlocked · Uninsured</div>
+        </div>
+        <div class="stat-card accent-purple">
+          <div class="stat-label">Credit Score</div>
+          <div class="stat-value"><span id="scoreTopVal">620</span> <span class="badge" id="tierTopBadge">Fair</span></div>
+          <div class="stat-hint" id="creditTopHint">Available credit: 0</div>
+        </div>
+      </section>
+
+      <!-- Main 2-column layout -->
+      <div class="main-grid">
+        <!-- Left column: Vault Deposit/Withdraw + Risk Exposure -->
+        <div class="col">
+          <section class="card">
+            <div class="card-head">
+              <h2>🏦 Deposit &amp; Withdraw</h2>
+              <button class="btn btn-ghost btn-sm" id="refreshBtn">↻ Refresh</button>
+            </div>
+
+            <div class="risk-meter">
+              <div class="risk-meter-head">
+                <span>Vault Risk Exposure</span>
+                <span id="riskSummaryText">0 insured · 0 at risk</span>
+              </div>
+              <div class="meter-track">
+                <div class="meter-safe" id="meterSafe" style="width:100%"></div>
+                <div class="meter-risk" id="meterRisk" style="width:0%"></div>
+              </div>
+              <div class="risk-foot">
+                <span>🛡️ Insured up to 50,000 in Savings</span>
+                <span>Earned: <strong id="totalInterestVal">0</strong> · Lost to events: <strong id="totalLostVal">0</strong></span>
+              </div>
+            </div>
+
+            <div class="vault-tabs">
+              <button class="tab-btn active" data-vault="savings">🛡️ Standard Savings (3.0%/day)</button>
+              <button class="tab-btn" data-vault="high_yield">⚡ High-Yield Vault (7.5%/day)</button>
+            </div>
+
+            <div id="vaultNote" class="vault-note">
+              Standard Savings earns <strong>3.0%/day</strong> compounding continuously. Free withdrawals anytime. Balances above 50,000 are uninsured during bank heists &amp; flash crashes.
+            </div>
+
+            <div class="form-row">
+              <label for="vaultAmount">Amount (Snake Points)</label>
+              <div class="input-group">
+                <input type="number" id="vaultAmount" min="1" step="100" placeholder="e.g. 10000">
+                <button class="btn btn-ghost btn-sm quick-btn" data-pct="0.25">25%</button>
+                <button class="btn btn-ghost btn-sm quick-btn" data-pct="0.5">50%</button>
+                <button class="btn btn-ghost btn-sm quick-btn" data-pct="1">MAX</button>
+              </div>
+              <div class="quote-line" id="withdrawFeePreview"></div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="depositBtn">Deposit to Vault</button>
+              <button class="btn btn-secondary" id="withdrawBtn">Withdraw to Wallet</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>📜 Account Statement</h2>
+            </div>
+            <div id="txList" class="tx-list"></div>
+          </section>
+        </div>
+
+        <!-- Right column: Credit Bureau + Loans + Risk Events -->
+        <div class="col">
+          <section class="card">
+            <div class="card-head">
+              <h2>📊 Credit Bureau &amp; Loans</h2>
+              <span class="badge" id="tierBadge">Fair</span>
+            </div>
+
+            <div class="credit-panel">
+              <div class="gauge-wrap">
+                <svg viewBox="0 0 200 115" class="credit-gauge">
+                  <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#253047" stroke-width="16" stroke-linecap="round"/>
+                  <path id="gaugeArc" d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#f59e0b" stroke-width="16" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="125"/>
+                </svg>
+                <div class="gauge-center">
+                  <div class="gauge-score" id="creditScoreVal">620</div>
+                  <div class="gauge-range">300 – 850</div>
+                </div>
+              </div>
+              <div class="factors-wrap">
+                <div class="factor-row"><span>Payment History (35%)</span><strong id="fPay">70</strong></div>
+                <div class="fbar"><div id="fPayBar"></div></div>
+                <div class="factor-row"><span>Utilization &amp; Reserves (30%)</span><strong id="fUtil">82</strong></div>
+                <div class="fbar"><div id="fUtilBar"></div></div>
+                <div class="factor-row"><span>Account Standing (20%)</span><strong id="fStand">0</strong></div>
+                <div class="fbar"><div id="fStandBar"></div></div>
+                <div class="factor-row"><span>Credit Experience (15%)</span><strong id="fExp">0</strong></div>
+                <div class="fbar"><div id="fExpBar"></div></div>
+                <div class="credit-meta" id="creditStatsText"></div>
+              </div>
+            </div>
+
+            <div class="loan-apply">
+              <h3>Apply for a Loan</h3>
+              <div id="starterNote" class="vault-note hidden"></div>
+              <div class="two-col">
+                <div class="form-row">
+                  <label for="loanAmount">Loan Principal</label>
+                  <input type="number" id="loanAmount" min="500" step="500" value="2000">
+                </div>
+                <div class="form-row">
+                  <label for="loanTerm">Term (Days): <strong id="loanTermLabel">3</strong></label>
+                  <input type="range" id="loanTerm" min="1" max="5" value="3">
+                </div>
+              </div>
+              <div class="loan-quote" id="loanQuote"></div>
+              <button class="btn btn-primary" id="applyLoanBtn">Approve &amp; Disburse Loan</button>
+            </div>
+
+            <div class="loans-section">
+              <h3>Active Loans</h3>
+              <div id="activeLoansList" class="loans-list"></div>
+            </div>
+
+            <div class="loans-section">
+              <h3>Loan History</h3>
+              <div id="pastLoansList" class="loans-list"></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>🚨 Global Vault Risk Events</h2>
+              <span class="hint-pill">Every 6 hours</span>
+            </div>
+            <div id="eventsList" class="events-list"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="authTitle">Log In to OpenSnake</h2>
+        <button class="btn-icon" id="closeAuthBtn">✕</button>
+      </div>
+      <div class="auth-tabs">
+        <button class="tab-btn active" data-auth="login">Log In</button>
+        <button class="tab-btn" data-auth="register">Create Account</button>
+      </div>
+      <form id="authForm">
+        <div class="form-row">
+          <label for="authUser">Username</label>
+          <input type="text" id="authUser" required minlength="3" maxlength="20" autocomplete="username">
+        </div>
+        <div class="form-row">
+          <label for="authPass">Password</label>
+          <input type="password" id="authPass" required minlength="4" autocomplete="current-password">
+        </div>
+        <div id="authError" class="error-text"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="authSubmitBtn">Log In</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

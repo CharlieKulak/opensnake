@@ -7,3 +7,9 @@ dist/
 web-support/data/
 # the web clients the site serves (their builds come from their own repositories)
 web-support/clients/
+
+# private: local notes, the launcher (holds a token), bug report videos
+CLAUDE.local.md
+GEMINI.local.md
+bash.sh
+bug-reports/

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenSnake Studio — Scratch-Style Snake Game Creator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">🧩</span>
+      <div>
+        <h1>OpenSnake Studio</h1>
+        <span class="subtitle">Build, Play &amp; Remix Snake Games with Blocks</span>
+      </div>
+    </div>
+    <div class="mode-switch">
+      <button class="mode-btn active" id="navHubBtn">🌐 Discover</button>
+      <button class="mode-btn" id="navEditorBtn">🧱 Create</button>
+      <button class="mode-btn hidden" id="navPlayBtn">▶ Playing</button>
+    </div>
+    <nav class="nav-links">
+      <a href="/bank/">🏦 Bank</a>
+      <a href="/studio/" class="active">🧩 Studio</a>
+      <a href="/">🎮 Main Game</a>
+    </nav>
+    <div class="user-bar" id="userBar">
+      <button class="btn btn-primary btn-sm" id="openAuthBtn">Log In</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- VIEW 1: ROBLOX-STYLE DISCOVER HUB -->
+  <main id="hubView" class="hub-container">
+    <section class="hub-hero">
+      <div>
+        <h2>Create Your Own Snake Worlds</h2>
+        <p>Snap together colorful Scratch-style blocks to invent boss arenas, lava survival modes, portal mazes, or chaos games — then publish for everyone to play &amp; remix!</p>
+      </div>
+      <div class="hub-hero-actions">
+        <button class="btn btn-primary btn-lg" id="newBlankBtn">+ New Game</button>
+      </div>
+    </section>
+
+    <section class="hub-section">
+      <div class="section-head">
+        <h3>✨ Starter Templates (Click to Play or Remix)</h3>
+      </div>
+      <div id="templatesGrid" class="cards-grid templates-grid"></div>
+    </section>
+
+    <section class="hub-section">
+      <div class="section-head wrap">
+        <h3>🌎 Community Games</h3>
+        <div class="hub-filters">
+          <input type="text" id="hubSearch" placeholder="Search games or creators...">
+          <select id="hubSort">
+            <option value="popular">Most Played</option>
+            <option value="top">Top Liked</option>
+            <option value="new">Newest</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="hubMineBtn">My Games</button>
+        </div>
+      </div>
+      <div id="tagPills" class="tag-pills"></div>
+      <div id="gamesGrid" class="cards-grid"></div>
+    </section>
+  </main>
+
+  <!-- VIEW 2: SCRATCH-STYLE VISUAL BLOCK EDITOR -->
+  <main id="editorView" class="editor-shell hidden">
+    <div class="editor-toolbar">
+      <div class="toolbar-left">
+        <input type="text" id="projTitle" class="title-input" maxlength="60" placeholder="Untitled Snake Game">
+        <span id="projStatusBadge" class="status-pill">Unsaved</span>
+      </div>
+      <div class="toolbar-right">
+        <select id="templatePicker" class="select-sm">
+          <option value="">Load Template...</option>
+        </select>
+        <button class="btn btn-secondary btn-sm" id="openSettingsBtn">⚙ Board &amp; Info</button>
+        <button class="btn btn-secondary btn-sm" id="saveDraftBtn">💾 Save Draft</button>
+        <button class="btn btn-primary btn-sm" id="publishBtn">🚀 Publish</button>
+        <button class="btn btn-danger btn-sm hidden" id="deleteGameBtn">🗑</button>
+      </div>
+    </div>
+
+    <div class="editor-workspace">
+      <!-- Left: Scratch Block Palette -->
+      <aside class="palette-pane">
+        <div class="cat-rail" id="catRail"></div>
+        <div class="palette-list" id="paletteList"></div>
+      </aside>
+
+      <!-- Center: Visual Script Canvas -->
+      <section class="scripts-pane">
+        <div class="scripts-bar">
+          <span>🧱 Scripts Workspace <small>(drag blocks to snap/reorder, or click a palette block to add to selected script)</small></span>
+          <button class="btn btn-ghost btn-sm" id="clearScriptsBtn">Clear All</button>
+        </div>
+        <div id="scriptsCanvas" class="scripts-canvas"></div>
+      </section>
+
+      <!-- Right: Live Scratch Stage -->
+      <aside class="stage-pane">
+        <div class="stage-controls">
+          <div class="stage-btns">
+            <button class="flag-btn" id="editorRunBtn" title="Run Game (Green Flag)">🚩 Run</button>
+            <button class="stop-btn" id="editorStopBtn" title="Stop Game">⏹ Stop</button>
+          </div>
+          <span class="stage-hint">WASD / Arrows · Space</span>
+        </div>
+        <div class="stage-canvas-wrap">
+          <canvas id="editorCanvas" width="432" height="336"></canvas>
+          <div id="editorBanner" class="canvas-banner hidden"></div>
+          <div id="editorOverlay" class="canvas-overlay hidden"></div>
+        </div>
+        <div class="hud-strip">
+          <div><span>Score</span><strong id="hudScore">0</strong></div>
+          <div><span>Length</span><strong id="hudLen">3</strong></div>
+          <div><span>Speed</span><strong id="hudSpeed">130ms</strong></div>
+          <div><span>Shield</span><strong id="hudShield">0</strong></div>
+          <div><span>Time</span><strong id="hudTime">0.0s</strong></div>
+        </div>
+        <div class="vars-box">
+          <div class="box-label">Variables</div>
+          <div id="hudVars" class="vars-list">No variables yet</div>
+        </div>
+        <div class="dpad">
+          <button class="dpad-btn" data-dir="up">▲</button>
+          <div class="dpad-mid">
+            <button class="dpad-btn" data-dir="left">◀</button>
+            <button class="dpad-btn dpad-action" data-key="space">SPACE</button>
+            <button class="dpad-btn" data-dir="right">▶</button>
+          </div>
+          <button class="dpad-btn" data-dir="down">▼</button>
+        </div>
+        <div class="log-box">
+          <div class="box-label">Event Log</div>
+          <div id="editorLog" class="log-list"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- VIEW 3: PLAY MODE (COMMUNITY GAME PAGE) -->
+  <main id="playView" class="play-container hidden">
+    <div class="play-stage-col">
+      <div class="play-top">
+        <div>
+          <h2 id="playTitle">Game Title</h2>
+          <div class="play-meta" id="playMeta"></div>
+        </div>
+        <div class="play-actions">
+          <button class="flag-btn" id="playRunBtn">🚩 Play / Restart</button>
+          <button class="stop-btn" id="playStopBtn">⏹ Stop</button>
+        </div>
+      </div>
+      <div class="stage-canvas-wrap big-stage">
+        <canvas id="playCanvas" width="640" height="480"></canvas>
+        <div id="playBanner" class="canvas-banner hidden"></div>
+        <div id="playOverlay" class="canvas-overlay hidden"></div>
+      </div>
+      <div class="hud-strip">
+        <div><span>Score</span><strong id="pHudScore">0</strong></div>
+        <div><span>Length</span><strong id="pHudLen">3</strong></div>
+        <div><span>Speed</span><strong id="pHudSpeed">130ms</strong></div>
+        <div><span>Shield</span><strong id="pHudShield">0</strong></div>
+        <div><span>Time</span><strong id="pHudTime">0.0s</strong></div>
+      </div>
+    </div>
+
+    <aside class="play-side-col">
+      <div class="side-card">
+        <p id="playDesc" class="play-desc"></p>
+        <div id="playTags" class="card-tags"></div>
+        <div class="side-btn-row">
+          <button class="btn btn-secondary" id="playLikeBtn">❤️ Like (0)</button>
+          <button class="btn btn-primary" id="playRemixBtn">🔀 Remix in Studio</button>
+          <button class="btn btn-ghost hidden" id="playEditBtn">✏️ Edit</button>
+        </div>
+        <div class="play-notice">Controls: Arrow keys / WASD to steer, Space / Shift for custom abilities.</div>
+      </div>
+      <div class="side-card">
+        <h3>🏆 High Scores</h3>
+        <div id="playLeaderboard" class="lb-list"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Board & Project Settings Modal -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>⚙ Board &amp; Game Settings</h2>
+        <button class="btn-icon" id="closeSettingsBtn">✕</button>
+      </div>
+      <div class="settings-grid">
+        <div class="form-row">
+          <label>Description</label>
+          <textarea id="cfgDesc" rows="3" maxlength="300" placeholder="Tell players how to play your game..."></textarea>
+        </div>
+        <div class="form-row">
+          <label>Tags (up to 4)</label>
+          <div id="cfgTagsWrap" class="cfg-tags"></div>
+        </div>
+        <div class="two-col">
+          <div class="form-row">
+            <label>Grid Width (8–32)</label>
+            <input type="number" id="cfgWidth" min="8" max="32" value="18">
+          </div>
+          <div class="form-row">
+            <label>Grid Height (8–24)</label>
+            <input type="number" id="cfgHeight" min="8" max="24" value="14">
+          </div>
+          <div class="form-row">
+            <label>Base Speed (ms/tick, lower=faster)</label>
+            <input type="number" id="cfgTick" min="50" max="350" value="130">
+          </div>
+          <div class="form-row">
+            <label>Board Theme</label>
+            <select id="cfgTheme">
+              <option value="neon">Neon Cyber</option>
+              <option value="forest">Emerald Forest</option>
+              <option value="lava">Volcanic Lava</option>
+              <option value="ice">Frozen Ice</option>
+              <option value="retro">Retro CRT</option>
+              <option value="void">Cosmic Void</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Snake Color</label>
+            <input type="color" id="cfgColor" value="#22c55e">
+          </div>
+          <div class="form-row">
+            <label>Start Length (2–12)</label>
+            <input type="number" id="cfgLen" min="2" max="12" value="3">
+          </div>
+          <div class="form-row">
+            <label>Starting Apples (0–15)</label>
+            <input type="number" id="cfgApples" min="0" max="15" value="2">
+          </div>
+          <div class="form-row">
+            <label>Auto-Win Goal Score (0 = none)</label>
+            <input type="number" id="cfgGoal" min="0" max="10000" value="0">
+          </div>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="cfgWrap"> Wrap around screen edges (borderless)
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" id="applySettingsBtn">Apply Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="authTitle">Log In to OpenSnake</h2>
+        <button class="btn-icon" id="closeAuthBtn">✕</button>
+      </div>
+      <div class="auth-tabs">
+        <button class="tab-btn active" data-auth="login">Log In</button>
+        <button class="tab-btn" data-auth="register">Create Account</button>
+      </div>
+      <form id="authForm">
+        <div class="form-row">
+          <label for="authUser">Username</label>
+          <input type="text" id="authUser" required minlength="3" maxlength="20" autocomplete="username">
+        </div>
+        <div class="form-row">
+          <label for="authPass">Password</label>
+          <input type="password" id="authPass" required minlength="4" autocomplete="current-password">
+        </div>
+        <div id="authError" class="error-text"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="authSubmitBtn">Log In</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

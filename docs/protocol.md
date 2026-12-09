@@ -66,6 +66,35 @@ come back with a 4xx status and `{"error": "a sentence to show the player"}`;
 | `GET /api/jackpot` | | the pot: `{round, players: [{name, avatar, items, value, chance}], total, seconds_left, countdown, last, history}`. `last` is the latest draw (its `winner` and players), for the winner animation |
 | `POST /api/jackpot/enter` | `{items}` | put up to 20 skins or packs in the pot (held until the draw). The draw is 45 s after a second player joins; one player wins everything, their chance being their share of the pot's value (an item's shop price, or else a value by rarity). Players in the draw are told with `jackpot` (`winner`, `total`, `you_won`). A pot nobody else joins in 24 h goes back to its player |
 
+### Banking, credit score and loans
+
+Built-in web UI at `/bank/`. Banking moves and interest are virtual snake points (`bank:` ledger reasons) and do not count toward leaderboard "earned" points.
+
+| Request | Body | Reply |
+| --- | --- | --- |
+| `GET /api/bank` | | full bank summary: `wallet`, `savings` (3.0%/day, first 50,000 insured), `high_yield` (7.5%/day, 48h lock, 10% early fee, 100% uninsured), `risk` (`insured`, `at_risk`, `at_risk_pct`), `credit` (300–850 score, tier, 4-factor breakdown, `available_credit`, `daily_rate`, `max_term_days`), `active_loans`, `past_loans`, `garnishing`, `transactions`, `events` |
+| `POST /api/bank/deposit` | `{amount, account}` | deposit from wallet into `"savings"` or `"high_yield"`; returns updated bank summary + `{deposited, account}` |
+| `POST /api/bank/withdraw` | `{amount, account}` | withdraw to wallet (10% early-withdrawal fee if `"high_yield"` is within its 48h lock); returns updated bank summary + `{withdrawn, fee, net}` |
+| `POST /api/bank/loan/apply` | `{amount, term_days}` | apply for a loan within your credit limit & tier term (2% origination fee); returns updated bank summary + `{loan_id, principal, fee, disbursed}` |
+| `POST /api/bank/loan/repay` | `{loan_id, amount?}` | repay part or all (`"all"` or omitted) of a loan; on-time payoff improves credit score; overdue loans accrue daily late fees, hurt credit score, and trigger 30% automatic garnishment of gameplay earnings |
+| `GET /api/bank/events` | | `{events, insured_cap}`: recent global vault risk events (`heist`, `dip`, `boom`, `calm`) |
+
+### Scratch-style Game Studio & Community Hub
+
+Built-in visual block coding studio & game hub at `/studio/`. Games are declarative Scratch-style block scripts validated server-side (no arbitrary JS). Playing community games records scores and play counts but never pays snake points.
+
+| Request | Body | Reply |
+| --- | --- | --- |
+| `GET /api/studio/templates` | | `{templates, tags, themes}`: built-in starter Scratch snake games |
+| `GET /api/studio/games?q=&sort=popular\|top\|new&tag=&mine=1` | | `{games: [...]}`: published community games (or your own including drafts when `mine=1`) |
+| `GET /api/studio/games/{id}` | | full game project (`config`, `scripts`, `likes`, `liked`, `plays`, `remixed_from_info`, `leaderboard`) |
+| `POST /api/studio/games` | `{title, description, tags, config, scripts, published}` | create a Studio game project |
+| `PUT /api/studio/games/{id}` | `{title, description, tags, config, scripts, published}` | update a Studio game you created |
+| `DELETE /api/studio/games/{id}` | | delete a Studio game you created |
+| `POST /api/studio/games/{id}/like` | | `{id, likes, liked}`: toggle like on a published game |
+| `POST /api/studio/games/{id}/remix` | | clone a published game into your own draft project (tracks `remixed_from`) |
+| `POST /api/studio/games/{id}/play` | `{score, won, duration_ms}` | `{id, plays, leaderboard}`: record a play and update your best score if logged in |
+
 ### Battle pass and daily challenges
 
 | Request | Body | Reply |
@@ -170,9 +199,7 @@ or `skin`; `""` for none), so a client can draw everyone in theirs.
 move), `over` (`winner`, `scores`), `reward` (`points`, `balance`, `ranked`,
 `rp`, `rp_change`, `rank`, `rank_ups`), `error` (`msg`), `pong`, plus pushes
 that can come at any time: `invite` (`from`, `code`, `match`), `invited`,
-`friends` (refresh the friend list), `dm` (a message), `sold` (your market
-listing sold), `trade` (a trade offered to you, or the `status` of one of yours)
-and `jackpot` (a pot you were in was drawn).
+`friends` (refresh the friend list), `dm` (a message), `sold` (your market listing sold), `trade` (a trade offered to you, or the `status` of one of yours), `jackpot` (a pot you were in was drawn) and `bank` (`kind`, `title`, `delta`: a global vault risk event affected your deposits).
 
 **The game state** (`state` and `start`) has `w`, `h`, `tick`, `over`,
 `winner`, `started`, `goal`, `modes`, `dim`, and:

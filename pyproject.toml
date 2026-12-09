@@ -26,3 +26,6 @@ opensnake-server = "opensnake.server:main"
 
 [tool.setuptools.packages.find]
 include = ["opensnake*"]
+
+[tool.setuptools.package-data]
+opensnake = ["web/**/*"]
