@@ -274,6 +274,39 @@ other languages. A crate with a `series` (the Holiday Crate) gives only that
 series' skins, which no other crate gives. Item ids are `"skin:<id>"` and `"pack:<id>"`; skins carry
 their colour pattern, so every client can draw them the same way.
 
+## Casino & Multi-Asset Wagering
+
+All casino games use virtual snake points, Standard Savings, tradeable skins/packs (never ranked or gift `UNTRADEABLE` skins), and live-priced Snake Stock Exchange shares. Ledger entries use `casino:` reasons and are excluded from earned leaderboards, credit score gameplay income, stock `EARN` metrics, loan garnishment, and anti-macro clawbacks.
+
+A **wager bundle** object accepts any combination:
+`{"points": 0, "savings": 0, "items": ["skin:..."], "stocks": {"SNKB": 2}}` (or shorthand `{"bet": 100}`).
+On house wins (`multiplier >= 1.0`), original staked items and stock shares are returned intact plus net profit in snake points; on partial returns (`0 < mult < 1`) or losses (`0`), staked items/stocks are forfeited to the house.
+
+| Endpoint | Body / Query | Returns |
+| --- | --- | --- |
+| `GET /api/casino` | (auth optional) | `{catalog, feed, lobbies, assets, stats, history, active_sessions}` |
+| `POST /api/casino/slots/spin` | `{wager}` | 3×3 grid, winning lines, scatter bonus, payout & updated `assets` |
+| `POST /api/casino/roulette/spin` | `{wager, bet_type, number?}` | European wheel `landed` (0–36), `color`, `won`, payout & `assets` |
+| `POST /api/casino/plinko/drop` | `{wager, rows (8\|12), risk (low\|med\|high)}` | Bounce `steps`, `slot`, `table`, `multiplier`, payout & `assets` |
+| `POST /api/casino/mines/start` | `{wager, mines (1..20)}` | Active 5×5 Venom Mines session (`revealed`, `current_multiplier`, `next_multiplier`) |
+| `POST /api/casino/mines/reveal` | `{tile (0..24)}` | Updated session or mine hit / full-board auto-cashout settlement |
+| `POST /api/casino/mines/cashout` | `{}` | Settles current multiplier and returns staked assets + profit |
+| `POST /api/casino/crash/start` | `{wager, auto_cashout?}` | Starts live Snake Crash run (`started_at`, `server_now`, `growth_rate`; `crash_point` hidden until settled) |
+| `GET /api/casino/crash/status` | — | Current multiplier or settled `crashed` / `cashed_out` result |
+| `POST /api/casino/crash/cashout` | `{}` | Server-verified live cashout (or crash if past `crash_point`) |
+| `POST /api/casino/blackjack/start` | `{wager}` | Deals 6-deck solo Blackjack (`dealer`, `hands`, legal actions) |
+| `POST /api/casino/blackjack/action` | `{action: hit\|stand\|double\|split\|surrender}` | Updated hand state or settled round |
+| `GET /api/casino/lobbies` | — | `{lobbies: [...]}` public card tables |
+| `POST /api/casino/lobbies` | `{game: poker\|blackjack\|showdown, name?, min_bet?, max_players?, bots?, private?, wager?}` | Opens and joins a multiplayer card lobby |
+| `GET /api/casino/lobbies/{id}` | — | Per-viewer sanitized table snapshot (hides opponents' & dealer hole cards) |
+| `POST /api/casino/lobbies/{id}/join` | `{wager?}` | Joins table (multi-asset buy-in for Poker; seat + optional bet for Blackjack/Showdown) |
+| `POST /api/casino/lobbies/{id}/bet` | `{wager}` | Places round bet/ante (Blackjack/Showdown) or adds chips (Poker) |
+| `POST /api/casino/lobbies/{id}/start` | `{}` | Deals the next hand (fills configured AI bots) |
+| `POST /api/casino/lobbies/{id}/action` | `{action, amount?}` | Poker (`fold\|check\|call\|raise\|allin`), Blackjack (`hit\|stand\|double\|split`), Showdown (`check\|bet\|call\|fold`) |
+| `POST /api/casino/lobbies/{id}/leave` | `{}` | Stands up and atomically settles chips, returned items, and won opponent assets |
+
+WebSocket live event: seated lobby members receive `{"t": "casino_lobby", "lobby_id": "..."}` whenever a table updates.
+
 ## Web clients on a site
 
 A site serves the web builds in `web-support/clients/<name>/` at `/<name>/`,

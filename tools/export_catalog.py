@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
-from opensnake import __version__, bank, cosmetics as cos, story, studio  # noqa: E402
+from opensnake import __version__, bank, casino, cosmetics as cos, story, studio  # noqa: E402
 from opensnake.game import game_to_state  # noqa: E402
 from opensnake.modes import (CONFLICTS, MODES, SNAKE_COLORS, SPEED_TICKS, VERSUS_MODES,  # noqa: E402
                              VERSUS_SIZES)
@@ -73,6 +73,7 @@ def catalog() -> dict:
                     "rarity_value": cos.RARITY_VALUE, "jackpot_countdown": cos.JACKPOT_COUNTDOWN,
                     "jackpot_max_items": cos.JACKPOT_MAX_ITEMS, "bank": bank.bank_catalog()},
         "studio": {"tags": list(studio.VALID_TAGS), "themes": list(studio.VALID_THEMES)},
+        "casino": casino.casino_catalog(),
     }
 
 

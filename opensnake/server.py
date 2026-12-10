@@ -82,6 +82,8 @@ from aiohttp import WSMsgType, web
 
 from . import __version__
 from . import bank
+from . import casino
+from . import casino_engine
 from . import cosmetics as cos
 from . import story
 from . import studio
@@ -324,6 +326,30 @@ class Database:
                 updated TEXT NOT NULL,
                 PRIMARY KEY (game_id, user_id));
             CREATE INDEX IF NOT EXISTS studio_scores_top ON studio_scores(game_id, score DESC);
+            CREATE TABLE IF NOT EXISTS casino_sessions (
+                user_id INTEGER NOT NULL,
+                game TEXT NOT NULL,
+                state_json TEXT NOT NULL,
+                updated TEXT NOT NULL,
+                PRIMARY KEY (user_id, game));
+            CREATE TABLE IF NOT EXISTS casino_history (
+                id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                game TEXT NOT NULL,
+                stake_value INTEGER NOT NULL,
+                payout_value INTEGER NOT NULL,
+                profit INTEGER NOT NULL,
+                assets_json TEXT NOT NULL DEFAULT '{}',
+                detail TEXT NOT NULL DEFAULT '',
+                created TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS casino_history_user ON casino_history(user_id, id DESC);
+            CREATE TABLE IF NOT EXISTS casino_lobby_escrow (
+                id INTEGER PRIMARY KEY,
+                lobby_id TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                bundle_json TEXT NOT NULL,
+                settled INTEGER NOT NULL DEFAULT 0,
+                created TEXT NOT NULL);
         """)
         # Profile, points and rank columns (added in 2.0): add them to the users table if it's older.
         have = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
@@ -360,6 +386,7 @@ class Database:
         if new_best_rank:  # pay the rewards for ranks players had already reached
             for row in self.db.execute("SELECT id FROM users WHERE rp > 0").fetchall():
                 self.rank_up(row["id"])
+        self.casino = casino_engine.CasinoEngine(self)
 
     def close(self) -> None:
         self.db.close()
@@ -441,7 +468,7 @@ class Database:
         self.db.execute("INSERT INTO ledger (user_id, amount, reason, created) VALUES (?, ?, ?, ?)",
                         (user_id, amount, reason, now_iso()))
         self.db.commit()
-        if amount > 0 and not reason.startswith(("bank:", "market:", "trade:", "duplicate", "test")):
+        if amount > 0 and not reason.startswith(("bank:", "casino:", "market:", "trade:", "duplicate", "test")):
             self._garnish_overdue(user_id, amount)
         return self.points(user_id)
 
@@ -1364,7 +1391,7 @@ class Database:
         # (selling on the market only moves points between players, so it isn't earning)
         earned = dict(self.db.execute("SELECT user_id, SUM(amount) FROM ledger WHERE amount > 0 "
                                       "AND reason NOT LIKE 'duplicate%' AND reason NOT LIKE 'market:%' AND reason NOT LIKE 'trade:%' "
-                                      "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%' "
+                                      "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%' AND reason NOT LIKE 'casino:%' "
                                       "GROUP BY user_id").fetchall())
         # (skins don't count towards the score; the count is still sent for games from before 2.6)
         skins = dict(self.db.execute("SELECT user_id, COUNT(*) FROM inventory WHERE item LIKE 'skin:%' "
@@ -1669,7 +1696,7 @@ class Database:
         row = self.db.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ? AND amount > 0 "
             "AND reason NOT LIKE 'duplicate%' AND reason NOT LIKE 'market:%' AND reason NOT LIKE 'trade:%' "
-            "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%'",
+            "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%' AND reason NOT LIKE 'casino:%'",
             (user_id,),
         ).fetchone()
         return int(row[0] or 0)
@@ -2130,7 +2157,7 @@ class Database:
             "FROM ledger WHERE created >= ? AND amount > 0 "
             "AND reason NOT LIKE 'market:%' AND reason NOT LIKE 'trade:%' "
             "AND reason NOT LIKE 'jackpot:%' AND reason NOT LIKE 'salary%' "
-            "AND reason NOT LIKE 'bank:%'",
+            "AND reason NOT LIKE 'bank:%' AND reason NOT LIKE 'casino:%'",
             (day_ago,),
         ).fetchone()
         income_24h = int(inc["total"] or 0)
@@ -3149,10 +3176,30 @@ class Server:
         r.add_post("/api/studio/games/{id}/like", self.studio_like)
         r.add_post("/api/studio/games/{id}/remix", self.studio_remix)
         r.add_post("/api/studio/games/{id}/play", self.studio_play)
+        r.add_get("/api/casino", self.casino_overview)
+        r.add_post("/api/casino/slots/spin", self.casino_slots_spin)
+        r.add_post("/api/casino/roulette/spin", self.casino_roulette_spin)
+        r.add_post("/api/casino/plinko/drop", self.casino_plinko_drop)
+        r.add_post("/api/casino/mines/start", self.casino_mines_start)
+        r.add_post("/api/casino/mines/reveal", self.casino_mines_reveal)
+        r.add_post("/api/casino/mines/cashout", self.casino_mines_cashout)
+        r.add_post("/api/casino/crash/start", self.casino_crash_start)
+        r.add_get("/api/casino/crash/status", self.casino_crash_status)
+        r.add_post("/api/casino/crash/cashout", self.casino_crash_cashout)
+        r.add_post("/api/casino/blackjack/start", self.casino_bj_start)
+        r.add_post("/api/casino/blackjack/action", self.casino_bj_action)
+        r.add_get("/api/casino/lobbies", self.casino_lobbies_list)
+        r.add_post("/api/casino/lobbies", self.casino_lobbies_create)
+        r.add_get("/api/casino/lobbies/{id}", self.casino_lobby_get)
+        r.add_post("/api/casino/lobbies/{id}/join", self.casino_lobby_join)
+        r.add_post("/api/casino/lobbies/{id}/bet", self.casino_lobby_bet)
+        r.add_post("/api/casino/lobbies/{id}/start", self.casino_lobby_start)
+        r.add_post("/api/casino/lobbies/{id}/action", self.casino_lobby_action)
+        r.add_post("/api/casino/lobbies/{id}/leave", self.casino_lobby_leave)
         r.add_get("/ws", self.websocket)
         r.add_get("/api/clients", self.list_clients)
-        # Built-in web apps: Banking (/bank/) and Scratch-style Game Studio (/studio/)
-        for builtin_app in ("bank", "studio"):
+        # Built-in web apps: Banking (/bank/), Game Studio (/studio/), and Casino (/casino/)
+        for builtin_app in ("bank", "studio", "casino"):
             folder = WEB_DIR / builtin_app
             if folder.is_dir() and (folder / "index.html").is_file():
                 r.add_get(f"/{builtin_app}", self.to_client_folder)
@@ -3679,7 +3726,7 @@ class Server:
         since = (datetime.now(timezone.utc) - timedelta(hours=PENALTY_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         earned = db.db.execute("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ? AND amount > 0 AND created >= ? "
                                "AND reason NOT LIKE 'trade:%' AND reason NOT LIKE 'market:%' AND reason NOT LIKE 'jackpot%' "
-                               "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%' "
+                               "AND reason NOT LIKE 'salary%' AND reason NOT LIKE 'bank:%' AND reason NOT LIKE 'casino:%' "
                                "AND reason NOT LIKE 'test%'", (uid, since)).fetchone()[0]
         xp = db.db.execute("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ? AND amount > 0 AND created >= ? "
                            "AND (reason = 'round' OR reason LIKE 'versus %' OR reason LIKE 'story:%')", (uid, since)).fetchone()[0]
@@ -4051,6 +4098,204 @@ class Server:
             )
         except LookupError as e:
             return self.error(str(e), 404)
+        return web.json_response(res)
+
+    # -- casino (solo games, multi-asset wagering, & multiplayer card lobbies)
+
+    async def _notify_casino_lobby(self, lobby_id: str) -> None:
+        for uid in self.db.casino.lobby_member_ids(lobby_id):
+            await self.notify(uid, {"t": "casino_lobby", "lobby_id": lobby_id.upper()})
+
+    async def casino_overview(self, request: web.Request) -> web.Response:
+        me = self.db.user_for(self.token(request))
+        return web.json_response(self.db.casino.overview(me["id"] if me else None))
+
+    async def casino_slots_spin(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Snake Slots.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.play_slots(user["id"], wager)
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_roulette_spin(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Roulette.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.play_roulette(user["id"], wager, data.get("bet_type", "red"), data.get("number"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_plinko_drop(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Serpent Plinko.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.play_plinko(user["id"], wager, data.get("rows", 8), data.get("risk", "med"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_mines_start(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Venom Mines.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.mines_start(user["id"], wager, data.get("mines", 3))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_mines_reveal(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Venom Mines.")
+        data = await self.body(request)
+        try:
+            res = self.db.casino.mines_reveal(user["id"], data.get("tile"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_mines_cashout(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to cash out Venom Mines.")
+        try:
+            res = self.db.casino.mines_cashout(user["id"])
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_crash_start(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Snake Crash.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.crash_start(user["id"], wager, data.get("auto_cashout"))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_crash_status(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to check Snake Crash.")
+        return web.json_response(self.db.casino.crash_status(user["id"]))
+
+    async def casino_crash_cashout(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to cash out Snake Crash.")
+        try:
+            res = self.db.casino.crash_cashout(user["id"])
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_bj_start(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Blackjack.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        try:
+            res = self.db.casino.bj_start(user["id"], wager)
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_bj_action(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play Blackjack.")
+        data = await self.body(request)
+        try:
+            res = self.db.casino.bj_action(user["id"], str(data.get("action", "")))
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_lobbies_list(self, request: web.Request) -> web.Response:
+        return web.json_response({"lobbies": self.db.casino.list_lobbies()})
+
+    async def casino_lobbies_create(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to open a casino table.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else None
+        try:
+            res = self.db.casino.create_lobby(
+                user["id"],
+                data.get("game", "poker"),
+                data.get("name", ""),
+                data.get("min_bet", 100),
+                data.get("max_players", 6),
+                data.get("bots", 2),
+                bool(data.get("private", False)),
+                wager,
+            )
+        except ValueError as e:
+            return self.error(str(e))
+        return web.json_response(res)
+
+    async def casino_lobby_get(self, request: web.Request) -> web.Response:
+        me = self.db.user_for(self.token(request))
+        try:
+            res = self.db.casino.lobby_view(request.match_info["id"], me["id"] if me else None)
+        except LookupError as e:
+            return self.error(str(e), 404)
+        return web.json_response(res)
+
+    async def casino_lobby_join(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to join a casino table.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else None
+        lid = request.match_info["id"]
+        try:
+            res = self.db.casino.join_lobby(user["id"], lid, wager)
+        except LookupError as e:
+            return self.error(str(e), 404)
+        except ValueError as e:
+            return self.error(str(e))
+        await self._notify_casino_lobby(lid)
+        return web.json_response(res)
+
+    async def casino_lobby_bet(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to place a table bet.")
+        data = await self.body(request)
+        wager = data.get("wager") if isinstance(data.get("wager"), dict) else data
+        lid = request.match_info["id"]
+        try:
+            res = self.db.casino.lobby_bet(user["id"], lid, wager)
+        except LookupError as e:
+            return self.error(str(e), 404)
+        except ValueError as e:
+            return self.error(str(e))
+        await self._notify_casino_lobby(lid)
+        return web.json_response(res)
+
+    async def casino_lobby_start(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to deal the hand.")
+        lid = request.match_info["id"]
+        try:
+            res = self.db.casino.start_lobby_hand(user["id"], lid)
+        except LookupError as e:
+            return self.error(str(e), 404)
+        except ValueError as e:
+            return self.error(str(e))
+        await self._notify_casino_lobby(lid)
+        return web.json_response(res)
+
+    async def casino_lobby_action(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to play at this table.")
+        data = await self.body(request)
+        lid = request.match_info["id"]
+        try:
+            res = self.db.casino.lobby_action(user["id"], lid, str(data.get("action", "")), data.get("amount", 0))
+        except LookupError as e:
+            return self.error(str(e), 404)
+        except ValueError as e:
+            return self.error(str(e))
+        await self._notify_casino_lobby(lid)
+        return web.json_response(res)
+
+    async def casino_lobby_leave(self, request: web.Request) -> web.Response:
+        user = self.account(request, "Log in to leave a table.")
+        lid = request.match_info["id"]
+        res = self.db.casino.leave_lobby(user["id"], lid)
+        await self._notify_casino_lobby(lid)
         return web.json_response(res)
 
     # -- world records

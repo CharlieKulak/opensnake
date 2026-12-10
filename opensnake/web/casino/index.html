@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenSnake Grand Casino</title>
+  <style>
+    :root { --bg:#0b1020; --card:#141b33; --hi:#1d2747; --line:#2b3864; --ink:#f1f5f9; --muted:#94a3b8; --gold:#f59e0b; --green:#10b981; --red:#ef4444; --purple:#a855f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:radial-gradient(circle at top,#182344,var(--bg)); color:var(--ink); min-height:100vh; }
+    header { display:flex; align-items:center; justify-content:space-between; padding:14px 22px; background:rgba(11,16,32,.9); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+    nav a { color:var(--muted); text-decoration:none; margin:0 10px; font-weight:600; }
+    nav a.active, nav a:hover { color:var(--gold); }
+    .wrap { max-width:1280px; margin:20px auto; padding:0 18px 60px; display:grid; grid-template-columns:320px 1fr; gap:18px; }
+    @media (max-width:900px){ .wrap{ grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+    .tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+    .tab { background:var(--hi); border:1px solid var(--line); color:var(--ink); padding:9px 14px; border-radius:10px; cursor:pointer; font-weight:600; }
+    .tab.active { background:var(--gold); color:#0b1020; border-color:var(--gold); }
+    .btn { background:var(--green); color:#052e16; border:none; border-radius:9px; padding:9px 14px; font-weight:700; cursor:pointer; }
+    .btn.gold { background:var(--gold); color:#1f1300; }
+    .btn.red { background:var(--red); color:#fff; }
+    .btn.sec { background:var(--hi); color:var(--ink); border:1px solid var(--line); }
+    .btn:disabled { opacity:.45; cursor:not-allowed; }
+    input, select { background:#0c1224; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; width:100%; }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; background:var(--hi); margin:2px; cursor:pointer; border:1px solid var(--line); }
+    .pill.on { background:var(--purple); border-color:var(--purple); color:#fff; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .slots-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; max-width:360px; margin:14px auto; }
+    .slot-cell { background:#0c1224; border:2px solid var(--line); border-radius:12px; height:86px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:700; }
+    .slot-cell.win { border-color:var(--gold); box-shadow:0 0 16px rgba(245,158,11,.45); }
+    .mines-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; max-width:340px; margin:12px auto; }
+    .mine-tile { height:58px; border-radius:10px; border:1px solid var(--line); background:var(--hi); color:var(--ink); font-size:20px; cursor:pointer; font-weight:700; }
+    .mine-tile.safe { background:#064e3b; border-color:var(--green); }
+    .mine-tile.boom { background:#7f1d1d; border-color:var(--red); }
+    .playing-card { display:inline-flex; align-items:center; justify-content:center; width:56px; height:78px; border-radius:9px; background:#f8fafc; color:#0f172a; font-weight:800; font-size:18px; margin:3px; border:2px solid #cbd5e1; }
+    .playing-card.red { color:#dc2626; }
+    .playing-card.back { background:#312e81; color:#a5b4fc; border-color:#6366f1; }
+    .felt { background:radial-gradient(circle,#14532d,#052e16); border:3px solid #854d0e; border-radius:18px; padding:18px; }
+    .muted { color:var(--muted); font-size:13px; }
+    #toast { position:fixed; bottom:20px; right:20px; background:#1e293b; border:1px solid var(--gold); padding:11px 16px; border-radius:10px; display:none; z-index:50; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>🎰 OpenSnake Grand Casino</strong> <span class="muted">· Virtual SP, Skins &amp; Stocks</span></div>
+    <nav>
+      <a href="/bank/">🏦 Bank</a>
+      <a href="/studio/">🧩 Studio</a>
+      <a href="/casino/" class="active">🎰 Casino</a>
+      <a href="/">🎮 Play Game</a>
+    </nav>
+    <div id="authBox"></div>
+  </header>
+  <div id="toast"></div>
+  <div class="wrap">
+    <aside class="card">
+      <h3 style="margin-top:0">💰 Multi-Asset Wager</h3>
+      <div id="balSummary" class="muted">Log in to bet SP, Savings, Skins, or Stocks.</div>
+      <label>Wallet Snake Points</label>
+      <input id="wPoints" type="number" min="0" value="100">
+      <div class="row" style="margin-top:6px">
+        <button class="btn sec" onclick="setPts(100)">100</button>
+        <button class="btn sec" onclick="setPts(500)">500</button>
+        <button class="btn sec" onclick="setPts(2500)">2.5k</button>
+        <button class="btn sec" onclick="setPts(0)">Clear</button>
+      </div>
+      <label>Standard Savings SP</label>
+      <input id="wSavings" type="number" min="0" value="0">
+      <label>Stake Tradeable Skins / Packs</label>
+      <div id="itemPicker" class="muted">None selected</div>
+      <label>Stake Bank Stock Shares</label>
+      <div id="stockPicker" class="muted">No stocks owned</div>
+      <hr style="border-color:var(--line);margin:14px 0">
+      <div>Total Wager Value: <strong id="totalVal" style="color:var(--gold)">100 SP</strong></div>
+      <p class="muted" style="font-size:11px">Win (≥1x): staked skins &amp; stocks are returned intact + SP profit. Loss: staked assets go to the house or table pot.</p>
+    </aside>
+
+    <main class="card">
+      <div class="tabs">
+        <button class="tab active" onclick="showTab('lobbies',this)">🃏 Card Lobbies</button>
+        <button class="tab" onclick="showTab('blackjack',this)">♠️ Blackjack</button>
+        <button class="tab" onclick="showTab('slots',this)">🎰 Slots</button>
+        <button class="tab" onclick="showTab('roulette',this)">🎡 Roulette</button>
+        <button class="tab" onclick="showTab('mines',this)">💣 Venom Mines</button>
+        <button class="tab" onclick="showTab('crash',this)">🚀 Snake Crash</button>
+        <button class="tab" onclick="showTab('plinko',this)">🔺 Plinko</button>
+      </div>
+      <div id="stage"></div>
+    </main>
+  </div>
+
+<script>
+let token = localStorage.getItem('opensnake_token') || '';
+let user = localStorage.getItem('opensnake_user') || '';
+let state = null;
+let curTab = 'lobbies';
+let curLobby = null;
+let pickedItems = [];
+let pickedStocks = {};
+let lastResult = {};
+let crashTimer = null;
+
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._tm); t._tm=setTimeout(()=>t.style.display='none',3500); }
+async function api(path, method='GET', body=null){
+  const h = {'Content-Type':'application/json'};
+  if(token) h['Authorization'] = 'Bearer '+token;
+  const r = await fetch(path, {method, headers:h, body: body?JSON.stringify(body):null});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || 'Request failed');
+  return d;
+}
+function renderAuth(){
+  const box = document.getElementById('authBox');
+  if(token && user){
+    box.innerHTML = `<span style="margin-right:10px">👤 <strong>${user}</strong></span><button class="btn sec" onclick="logout()">Log out</button>`;
+  } else {
+    box.innerHTML = `<button class="btn gold" onclick="promptLogin()">Log in</button>`;
+  }
+}
+async function promptLogin(){
+  const name = prompt('OpenSnake username:');
+  if(!name) return;
+  const password = prompt('Password:');
+  if(!password) return;
+  try{
+    const d = await api('/api/login','POST',{name,password});
+    token=d.token; user=d.name;
+    localStorage.setItem('opensnake_token',token);
+    localStorage.setItem('opensnake_user',user);
+    renderAuth(); loadOverview();
+  }catch(e){ toast(e.message); }
+}
+function logout(){ token=''; user=''; localStorage.removeItem('opensnake_token'); localStorage.removeItem('opensnake_user'); renderAuth(); loadOverview(); }
+function setPts(n){ document.getElementById('wPoints').value=n; updateWagerTotal(); }
+function getWager(){
+  return {
+    points: Math.max(0, parseInt(document.getElementById('wPoints').value||'0',10)||0),
+    savings: Math.max(0, parseInt(document.getElementById('wSavings').value||'0',10)||0),
+    items: [...pickedItems],
+    stocks: {...pickedStocks}
+  };
+}
+function updateWagerTotal(){
+  const w = getWager();
+  let v = w.points + w.savings;
+  const a = state && state.assets;
+  if(a){
+    const iv = Object.fromEntries((a.items||[]).map(x=>[x.id,x.value]));
+    for(const it of w.items) v += iv[it]||0;
+    for(const [sym,sh] of Object.entries(w.stocks)) v += (a.stock_prices[sym]||0)*sh;
+  }
+  document.getElementById('totalVal').textContent = v.toLocaleString() + ' SP';
+}
+function renderAssets(){
+  const a = state && state.assets;
+  if(!a){ document.getElementById('balSummary').textContent='Log in to bet SP, Savings, Skins, or Stocks.'; return; }
+  document.getElementById('balSummary').innerHTML = `Wallet: <strong style="color:var(--gold)">${a.wallet.toLocaleString()} SP</strong> · Savings: <strong>${a.savings.toLocaleString()} SP</strong>`;
+  const ip = document.getElementById('itemPicker');
+  if(!a.items.length){ ip.textContent='No tradeable skins/packs owned'; }
+  else {
+    ip.innerHTML = a.items.map(it=>{
+      const cnt = pickedItems.filter(x=>x===it.id).length;
+      return `<span class="pill ${cnt?'on':''}" onclick="toggleItem('${it.id}',${it.qty})">${it.id.split(':')[1]} (${it.value.toLocaleString()}) ${cnt?'×'+cnt:''}</span>`;
+    }).join('');
+  }
+  const sp = document.getElementById('stockPicker');
+  if(!a.stocks.length){ sp.textContent='No bank stocks owned'; }
+  else {
+    sp.innerHTML = a.stocks.map(st=>{
+      const q = pickedStocks[st.symbol]||0;
+      return `<div class="row" style="justify-content:space-between;margin:4px 0"><span><strong>${st.symbol}</strong> (${st.shares} @ ${st.price})</span><span><button class="btn sec" onclick="adjStock('${st.symbol}',-1,${st.shares})">-</button> <strong>${q}</strong> <button class="btn sec" onclick="adjStock('${st.symbol}',1,${st.shares})">+</button></span></div>`;
+    }).join('');
+  }
+  updateWagerTotal();
+}
+function toggleItem(id, maxQty){
+  const cur = pickedItems.filter(x=>x===id).length;
+  if(cur < maxQty && pickedItems.length < 8) pickedItems.push(id);
+  else pickedItems = pickedItems.filter(x=>x!==id);
+  renderAssets();
+}
+function adjStock(sym, d, max){
+  const n = Math.max(0, Math.min(max, (pickedStocks[sym]||0)+d));
+  if(n===0) delete pickedStocks[sym]; else pickedStocks[sym]=n;
+  renderAssets();
+}
+function fmtCard(c){
+  if(c==='??') return `<span class="playing-card back">🐍</span>`;
+  const r=c[0]==='T'?'10':c[0], s={'S':'♠','H':'♥','D':'♦','C':'♣'}[c[1]]||c[1];
+  const red = c[1]==='H'||c[1]==='D';
+  return `<span class="playing-card ${red?'red':''}">${r}${s}</span>`;
+}
+async function loadOverview(){
+  try{
+    state = await api('/api/casino');
+    if(state.active_sessions){
+      if(state.active_sessions.blackjack) lastResult.blackjack = state.active_sessions.blackjack;
+      if(state.active_sessions.mines) lastResult.mines = state.active_sessions.mines;
+      if(state.active_sessions.crash) lastResult.crash = state.active_sessions.crash;
+    }
+    renderAssets();
+    renderStage();
+  }catch(e){ toast(e.message); }
+}
+function showTab(tab, el){
+  curTab = tab;
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  if(el) el.classList.add('active');
+  renderStage();
+}
+function renderStage(){
+  const st = document.getElementById('stage');
+  if(curTab==='lobbies') renderLobbies(st);
+  else if(curTab==='blackjack') renderBlackjack(st);
+  else if(curTab==='slots') renderSlots(st);
+  else if(curTab==='roulette') renderRoulette(st);
+  else if(curTab==='mines') renderMines(st);
+  else if(curTab==='crash') renderCrash(st);
+  else if(curTab==='plinko') renderPlinko(st);
+}
+function renderLobbies(st){
+  if(curLobby){
+    const L = curLobby;
+    const seats = L.seats.map(s=>`<div class="card" style="background:rgba(0,0,0,.35);flex:1;min-width:170px;border-color:${s.is_turn?'var(--gold)':'var(--line)'}">
+      <div><strong>${s.name}</strong> ${s.bot?'🤖':''} ${s.is_me?'(You)':''}</div>
+      <div class="muted">${L.game==='poker'?`Chips: ${s.chips.toLocaleString()}`:`Bet: ${s.bet.toLocaleString()}`} · ${s.last_action||''}</div>
+      <div style="margin:6px 0">${(s.cards||[]).map(fmtCard).join('')}${(s.hands||[]).map(h=>h.cards.map(fmtCard).join('')+` <span class="muted">(${h.value})</span>`).join('')}</div>
+      <div style="color:var(--gold);font-size:12px">${s.hand_label||s.outcome||''}</div>
+    </div>`).join('');
+    let ctrls = '';
+    if(L.phase==='waiting'){
+      ctrls = `<button class="btn gold" onclick="lobbyCall('start')">Deal Hand</button>
+        <button class="btn" onclick="lobbyCall('bet',{wager:getWager()})">${L.game==='poker'?'Add Chips / Rebuy':'Place Multi-Asset Bet'}</button>`;
+    } else if(L.my_turn){
+      if(L.game==='poker'){
+        ctrls = `<button class="btn red" onclick="lobbyCall('action',{action:'fold'})">Fold</button>
+          <button class="btn sec" onclick="lobbyCall('action',{action:'${L.to_call?'call':'check'}'})">${L.to_call?'Call '+L.to_call:'Check'}</button>
+          <button class="btn gold" onclick="lobbyCall('action',{action:'raise',amount:${L.min_raise}})">Raise +${L.min_raise}</button>
+          <button class="btn" onclick="lobbyCall('action',{action:'allin'})">All-In</button>`;
+      } else if(L.game==='blackjack'){
+        ctrls = `<button class="btn" onclick="lobbyCall('action',{action:'hit'})">Hit</button>
+          <button class="btn gold" onclick="lobbyCall('action',{action:'stand'})">Stand</button>
+          <button class="btn sec" onclick="lobbyCall('action',{action:'double'})">Double</button>
+          <button class="btn sec" onclick="lobbyCall('action',{action:'split'})">Split</button>`;
+      } else {
+        ctrls = `<button class="btn red" onclick="lobbyCall('action',{action:'fold'})">Fold</button>
+          <button class="btn sec" onclick="lobbyCall('action',{action:'${L.to_call?'call':'check'}'})">${L.to_call?'Call '+L.to_call:'Check'}</button>
+          <button class="btn gold" onclick="lobbyCall('action',{action:'bet'})">Bet ${L.min_bet}</button>`;
+      }
+    }
+    st.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h3 style="margin:0">${L.name} <span class="muted">(${L.game.toUpperCase()} · ${L.phase})</span></h3>
+        <div class="row"><button class="btn sec" onclick="refreshLobby()">Refresh</button><button class="btn red" onclick="leaveLobby()">Cash Out &amp; Leave</button></div>
+      </div>
+      <div class="felt">
+        <div style="text-align:center;margin-bottom:12px">
+          ${L.game==='blackjack'?`<div>Dealer (${L.dealer_value}): ${(L.dealer||[]).map(fmtCard).join('')}</div>`:`<div>Pot: <strong style="color:var(--gold)">${L.pot.toLocaleString()} SP</strong> ${L.pot_items.length?`+ ${L.pot_items.length} Skin(s)`:''}</div><div style="margin-top:8px">${(L.board||[]).map(fmtCard).join('')}</div>`}
+          <div style="margin-top:6px;color:#fde68a">${L.last_summary||''}</div>
+        </div>
+        <div class="row" style="align-items:stretch">${seats}</div>
+        <div class="row" style="margin-top:14px;justify-content:center">${ctrls}</div>
+      </div>`;
+    return;
+  }
+  const rows = (state&&state.lobbies||[]).map(l=>`<div class="row" style="justify-content:space-between;padding:10px;border-bottom:1px solid var(--line)">
+    <div><strong>${l.name}</strong> <span class="muted">(${l.game} · min ${l.min_bet.toLocaleString()} · ${l.seated}/${l.max_players})</span></div>
+    <button class="btn" onclick="joinLobby('${l.id}')">Join with Wager</button>
+  </div>`).join('') || '<p class="muted">No public card tables open yet. Create one below!</p>';
+  st.innerHTML = `<h3>🃏 Card Game Lobbies</h3>
+    <div class="row" style="margin-bottom:14px">
+      <select id="newGame" style="width:auto"><option value="poker">Texas Hold'em Poker</option><option value="blackjack">Multiplayer Blackjack</option><option value="showdown">3-Card Asset Showdown</option></select>
+      <input id="newMin" type="number" value="100" style="width:110px" placeholder="Min bet">
+      <select id="newBots" style="width:auto"><option value="2">2 Bots</option><option value="3">3 Bots</option><option value="1">1 Bot</option><option value="0">No Bots</option></select>
+      <button class="btn gold" onclick="createLobby()">Create Table</button>
+    </div>${rows}`;
+}
+async function createLobby(){
+  try{
+    curLobby = await api('/api/casino/lobbies','POST',{
+      game:document.getElementById('newGame').value,
+      min_bet:parseInt(document.getElementById('newMin').value||'100',10),
+      bots:parseInt(document.getElementById('newBots').value||'2',10),
+      wager:getWager()
+    });
+    if(curLobby.assets){ state.assets=curLobby.assets; renderAssets(); }
+    renderStage();
+  }catch(e){ toast(e.message); }
+}
+async function joinLobby(id){
+  try{ curLobby = await api(`/api/casino/lobbies/${id}/join`,'POST',{wager:getWager()}); if(curLobby.assets){state.assets=curLobby.assets;renderAssets();} renderStage(); }catch(e){ toast(e.message); }
+}
+async function refreshLobby(){ if(!curLobby) return; try{ curLobby = await api(`/api/casino/lobbies/${curLobby.id}`); if(curLobby.assets){state.assets=curLobby.assets;renderAssets();} renderStage(); }catch(e){ toast(e.message); } }
+async function lobbyCall(ep, body={}){ try{ curLobby = await api(`/api/casino/lobbies/${curLobby.id}/${ep}`,'POST',body); if(curLobby.assets){state.assets=curLobby.assets;renderAssets();} renderStage(); }catch(e){ toast(e.message); } }
+async function leaveLobby(){ if(!curLobby) return; try{ const d = await api(`/api/casino/lobbies/${curLobby.id}/leave`,'POST',{}); curLobby=null; if(d.assets){state.assets=d.assets;renderAssets();} loadOverview(); }catch(e){ toast(e.message); } }
+
+function renderBlackjack(st){
+  const b = lastResult.blackjack;
+  if(!b){ st.innerHTML = `<div class="felt" style="text-align:center"><h3>♠️ Solo Blackjack (3:2)</h3><p class="muted">Bet SP, Savings, Skins, or Stocks using the left wager panel.</p><button class="btn gold" onclick="bjStart()">Deal Hand</button></div>`; return; }
+  const h = b.hands[b.active_hand] || b.hands[0];
+  st.innerHTML = `<div class="felt" style="text-align:center">
+    <div>Dealer (${b.dealer_value}): ${(b.dealer||[]).map(fmtCard).join('')}</div>
+    <hr style="border-color:rgba(255,255,255,.15);margin:14px 0">
+    ${b.hands.map((x,i)=>`<div style="margin:8px 0">Hand ${i+1} (${x.value}${x.soft?' soft':''}): ${x.cards.map(fmtCard).join('')} <strong style="color:var(--gold)">${x.outcome||''}</strong></div>`).join('')}
+    <div class="row" style="justify-content:center;margin-top:14px">
+      ${b.active ? `
+        <button class="btn" onclick="bjAct('hit')">Hit</button>
+        <button class="btn gold" onclick="bjAct('stand')">Stand</button>
+        ${h.can_double?`<button class="btn sec" onclick="bjAct('double')">Double</button>`:''}
+        ${h.can_split?`<button class="btn sec" onclick="bjAct('split')">Split</button>`:''}
+        ${h.can_surrender?`<button class="btn red" onclick="bjAct('surrender')">Surrender</button>`:''}
+      ` : `<button class="btn gold" onclick="bjStart()">Deal Again</button>`}
+    </div>
+    ${!b.active && b.payout_value!=null ? `<p style="color:var(--gold)">Payout: ${b.payout_value.toLocaleString()} SP (Net ${b.profit>=0?'+':''}${b.profit.toLocaleString()})</p>`:''}
+  </div>`;
+}
+async function bjStart(){ try{ lastResult.blackjack = await api('/api/casino/blackjack/start','POST',{wager:getWager()}); state.assets=lastResult.blackjack.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+async function bjAct(action){ try{ lastResult.blackjack = await api('/api/casino/blackjack/action','POST',{action}); state.assets=lastResult.blackjack.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+function renderSlots(st){
+  const s = lastResult.slots;
+  const icons = {apple:'🍎',crown:'👑',diamond:'💎',wild:'🐍',portal:'🌀',cherry:'🍒',key:'🔑',leaf:'🍃'};
+  const winSet = new Set();
+  if(s && s.wins) for(const w of s.wins) for(const [r,c] of w.coords) winSet.add(r+','+c);
+  const grid = (s&&s.grid) || [['apple','wild','crown'],['cherry','diamond','portal'],['key','leaf','apple']];
+  st.innerHTML = `<div style="text-align:center"><h3>🎰 Snake Slots (5 Paylines)</h3>
+    <div class="slots-grid">${grid.flatMap((row,r)=>row.map((sym,c)=>`<div class="slot-cell ${winSet.has(r+','+c)?'win':''}"><div style="font-size:32px">${icons[sym]||sym}</div><div style="font-size:11px" class="muted">${sym}</div></div>`)).join('')}</div>
+    <button class="btn gold" onclick="spinSlots()">SPIN REELS</button>
+    ${s?`<p style="color:var(--gold)">Multiplier: ${s.multiplier}x · Payout: ${s.payout_value.toLocaleString()} SP</p>`:''}
+  </div>`;
+}
+async function spinSlots(){ try{ lastResult.slots = await api('/api/casino/slots/spin','POST',{wager:getWager()}); state.assets=lastResult.slots.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+function renderRoulette(st){
+  const r = lastResult.roulette;
+  st.innerHTML = `<div style="text-align:center"><h3>🎡 European Roulette</h3>
+    <div class="row" style="justify-content:center;margin:14px 0">
+      <button class="btn red" onclick="spinRoul('red')">Red (2x)</button>
+      <button class="btn sec" onclick="spinRoul('black')">Black (2x)</button>
+      <button class="btn sec" onclick="spinRoul('even')">Even (2x)</button>
+      <button class="btn sec" onclick="spinRoul('odd')">Odd (2x)</button>
+      <button class="btn sec" onclick="spinRoul('dozen1')">1st 12 (3x)</button>
+      <button class="btn sec" onclick="spinRoul('dozen2')">2nd 12 (3x)</button>
+      <button class="btn sec" onclick="spinRoul('dozen3')">3rd 12 (3x)</button>
+      <button class="btn" onclick="spinRoul('green')">Zero 0 (36x)</button>
+    </div>
+    ${r?`<h2>Landed: ${r.landed} (${r.color.toUpperCase()}) — ${r.won?'WON '+r.payout_value.toLocaleString()+' SP!':'House wins'}</h2>`:''}
+  </div>`;
+}
+async function spinRoul(bet_type){ try{ lastResult.roulette = await api('/api/casino/roulette/spin','POST',{wager:getWager(),bet_type}); state.assets=lastResult.roulette.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+function renderMines(st){
+  const m = lastResult.mines;
+  const tiles = Array.from({length:25},(_,i)=>{
+    const isRev = m && m.revealed.includes(i);
+    const isMine = m && m.mines.includes(i);
+    return `<button class="mine-tile ${isRev?'safe':(isMine?'boom':'')}" onclick="mineReveal(${i})" ${!m||!m.active||isRev?'disabled':''}>${isRev?'🍎':(isMine?'☠️':'')}</button>`;
+  }).join('');
+  st.innerHTML = `<div style="text-align:center"><h3>💣 Venom Mines</h3>
+    <div class="row" style="justify-content:center;margin-bottom:10px">
+      ${m&&m.active?`<span>Multiplier: <strong style="color:var(--gold)">${m.current_multiplier}x</strong></span><button class="btn gold" onclick="mineCashout()" ${m.revealed.length?'':'disabled'}>Cash Out (${m.cashout_value.toLocaleString()} SP)</button>`:
+      `<input id="mineCnt" type="number" min="1" max="20" value="3" style="width:90px"><button class="btn gold" onclick="mineStart()">Start Board</button>`}
+    </div>
+    <div class="mines-grid">${tiles}</div>
+  </div>`;
+}
+async function mineStart(){ try{ lastResult.mines = await api('/api/casino/mines/start','POST',{wager:getWager(),mines:parseInt(document.getElementById('mineCnt').value||'3',10)}); state.assets=lastResult.mines.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+async function mineReveal(tile){ try{ lastResult.mines = await api('/api/casino/mines/reveal','POST',{tile}); state.assets=lastResult.mines.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+async function mineCashout(){ try{ lastResult.mines = await api('/api/casino/mines/cashout','POST',{}); state.assets=lastResult.mines.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+function renderCrash(st){
+  const c = lastResult.crash;
+  clearInterval(crashTimer);
+  st.innerHTML = `<div style="text-align:center"><h3>🚀 Snake Crash</h3>
+    <div id="crashBig" style="font-size:52px;font-weight:900;margin:18px 0;color:${c&&c.status==='crashed'?'var(--red)':'var(--green)'}">${c?(c.current_multiplier||1).toFixed(2)+'x':'1.00x'}</div>
+    <div class="row" style="justify-content:center">
+      ${c&&c.active?`<button class="btn gold" style="font-size:18px;padding:12px 26px" onclick="crashCashout()">CASH OUT NOW</button>`:
+      `<input id="autoCo" type="number" step="0.1" placeholder="Auto cashout (e.g. 2.0)" style="width:200px"><button class="btn gold" onclick="crashStart()">LAUNCH SNAKE</button>`}
+    </div>
+    ${c&&!c.active&&c.crash_point?`<p class="muted">Crash point was ${c.crash_point.toFixed(2)}x · Payout: ${(c.payout_value||0).toLocaleString()} SP</p>`:''}
+  </div>`;
+  if(c && c.active){
+    const startClient = performance.now()/1000 - (c.elapsed||0);
+    crashTimer = setInterval(async()=>{
+      const el = performance.now()/1000 - startClient;
+      const m = Math.exp((c.growth_rate||0.085)*el);
+      const box = document.getElementById('crashBig');
+      if(box) box.textContent = m.toFixed(2)+'x';
+      if(Math.floor(el*2)%2===0){
+        try{
+          const s = await api('/api/casino/crash/status');
+          if(!s.active){ lastResult.crash=s; state.assets=s.assets; renderAssets(); renderStage(); }
+        }catch(_){}
+      }
+    }, 100);
+  }
+}
+async function crashStart(){ try{ lastResult.crash = await api('/api/casino/crash/start','POST',{wager:getWager(),auto_cashout:document.getElementById('autoCo').value||null}); state.assets=lastResult.crash.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+async function crashCashout(){ try{ lastResult.crash = await api('/api/casino/crash/cashout','POST',{}); state.assets=lastResult.crash.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+function renderPlinko(st){
+  const p = lastResult.plinko;
+  st.innerHTML = `<div style="text-align:center"><h3>🔺 Serpent Plinko</h3>
+    <div class="row" style="justify-content:center;margin:14px 0">
+      <select id="pRows" style="width:auto"><option value="8">8 Rows</option><option value="12">12 Rows</option></select>
+      <select id="pRisk" style="width:auto"><option value="low">Low Risk</option><option value="med" selected>Medium Risk</option><option value="high">High Risk</option></select>
+      <button class="btn gold" onclick="dropPlinko()">DROP APPLE</button>
+    </div>
+    ${p?`<h2>Slot #${p.slot} → ${p.multiplier}x · Payout: ${p.payout_value.toLocaleString()} SP</h2>
+      <div class="row" style="justify-content:center">${p.table.map((v,i)=>`<span class="pill ${i===p.slot?'on':''}">${v}x</span>`).join('')}</div>`:''}
+  </div>`;
+}
+async function dropPlinko(){ try{ lastResult.plinko = await api('/api/casino/plinko/drop','POST',{wager:getWager(),rows:parseInt(document.getElementById('pRows').value,10),risk:document.getElementById('pRisk').value}); state.assets=lastResult.plinko.assets; renderAssets(); renderStage(); }catch(e){ toast(e.message); } }
+
+document.getElementById('wPoints').addEventListener('input', updateWagerTotal);
+document.getElementById('wSavings').addEventListener('input', updateWagerTotal);
+renderAuth();
+loadOverview();
+</script>
+</body>
+</html>
